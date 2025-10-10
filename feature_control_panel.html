@@ -1,0 +1,642 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Neural Web Control Panel</title>
+    <style>
+        /* Control Panel Styles */
+        #neural-control-panel {
+            position: fixed;
+            top: 20px;
+            right: 20px;
+            width: 400px;
+            max-height: 90vh;
+            background: linear-gradient(135deg, #1a1a2e 0%, #16213e 100%);
+            border-radius: 20px;
+            box-shadow: 0 20px 60px rgba(0, 0, 0, 0.5);
+            z-index: 999999;
+            overflow: hidden;
+            transition: all 0.3s ease;
+            font-family: 'Segoe UI', sans-serif;
+        }
+
+        #neural-control-panel.minimized {
+            width: 60px;
+            height: 60px;
+            border-radius: 50%;
+        }
+
+        #neural-control-panel.minimized .panel-content {
+            display: none;
+        }
+
+        .panel-header {
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            padding: 15px 20px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            cursor: move;
+        }
+
+        .panel-header h2 {
+            margin: 0;
+            color: white;
+            font-size: 18px;
+            font-weight: 600;
+        }
+
+        .header-controls {
+            display: flex;
+            gap: 10px;
+        }
+
+        .header-btn {
+            background: rgba(255, 255, 255, 0.2);
+            border: none;
+            width: 30px;
+            height: 30px;
+            border-radius: 50%;
+            color: white;
+            cursor: pointer;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            transition: all 0.2s;
+        }
+
+        .header-btn:hover {
+            background: rgba(255, 255, 255, 0.3);
+            transform: scale(1.1);
+        }
+
+        .panel-content {
+            max-height: calc(90vh - 60px);
+            overflow-y: auto;
+            padding: 15px;
+        }
+
+        .panel-content::-webkit-scrollbar {
+            width: 8px;
+        }
+
+        .panel-content::-webkit-scrollbar-track {
+            background: rgba(255, 255, 255, 0.1);
+            border-radius: 4px;
+        }
+
+        .panel-content::-webkit-scrollbar-thumb {
+            background: rgba(255, 255, 255, 0.3);
+            border-radius: 4px;
+        }
+
+        .section {
+            margin-bottom: 20px;
+            background: rgba(255, 255, 255, 0.05);
+            border-radius: 12px;
+            padding: 15px;
+        }
+
+        .section-title {
+            color: #667eea;
+            font-size: 14px;
+            font-weight: 600;
+            margin-bottom: 12px;
+            text-transform: uppercase;
+            letter-spacing: 1px;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+        }
+
+        .feature-btn {
+            width: 100%;
+            padding: 12px;
+            margin: 6px 0;
+            background: linear-gradient(135deg, rgba(102, 126, 234, 0.2) 0%, rgba(118, 75, 162, 0.2) 100%);
+            border: 1px solid rgba(102, 126, 234, 0.3);
+            border-radius: 8px;
+            color: white;
+            cursor: pointer;
+            font-size: 13px;
+            transition: all 0.2s;
+            display: flex;
+            align-items: center;
+            gap: 10px;
+        }
+
+        .feature-btn:hover {
+            background: linear-gradient(135deg, rgba(102, 126, 234, 0.4) 0%, rgba(118, 75, 162, 0.4) 100%);
+            transform: translateX(5px);
+            border-color: rgba(102, 126, 234, 0.6);
+        }
+
+        .feature-btn:active {
+            transform: translateX(5px) scale(0.98);
+        }
+
+        .feature-btn .icon {
+            font-size: 18px;
+        }
+
+        .status-indicator {
+            width: 8px;
+            height: 8px;
+            border-radius: 50%;
+            margin-left: auto;
+        }
+
+        .status-indicator.active {
+            background: #4ade80;
+            box-shadow: 0 0 10px #4ade80;
+        }
+
+        .status-indicator.inactive {
+            background: #666;
+        }
+
+        .mode-selector {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 8px;
+            margin-top: 10px;
+        }
+
+        .mode-btn {
+            padding: 10px;
+            background: rgba(255, 255, 255, 0.1);
+            border: 1px solid rgba(255, 255, 255, 0.2);
+            border-radius: 6px;
+            color: white;
+            cursor: pointer;
+            font-size: 12px;
+            transition: all 0.2s;
+            text-align: center;
+        }
+
+        .mode-btn:hover {
+            background: rgba(255, 255, 255, 0.2);
+        }
+
+        .mode-btn.active {
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            border-color: #667eea;
+        }
+
+        .stats-bar {
+            background: rgba(255, 255, 255, 0.05);
+            border-radius: 8px;
+            padding: 12px;
+            margin-top: 15px;
+        }
+
+        .stat-item {
+            display: flex;
+            justify-content: space-between;
+            margin: 8px 0;
+            font-size: 12px;
+            color: rgba(255, 255, 255, 0.8);
+        }
+
+        .stat-value {
+            color: #4ade80;
+            font-weight: 600;
+        }
+
+        /* Toggle button when minimized */
+        .toggle-icon {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            font-size: 24px;
+            color: white;
+        }
+
+        #neural-control-panel.minimized .toggle-icon {
+            display: block;
+        }
+
+        #neural-control-panel:not(.minimized) .toggle-icon {
+            display: none;
+        }
+
+        /* Notification badge */
+        .notification-badge {
+            position: absolute;
+            top: -5px;
+            right: -5px;
+            background: #ef4444;
+            color: white;
+            border-radius: 50%;
+            width: 20px;
+            height: 20px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 11px;
+            font-weight: bold;
+        }
+    </style>
+</head>
+<body>
+    <div id="neural-control-panel">
+        <div class="toggle-icon">🧠</div>
+        
+        <div class="panel-header">
+            <h2>🧠 Neural Web</h2>
+            <div class="header-controls">
+                <button class="header-btn" onclick="refreshPanel()" title="Refresh">🔄</button>
+                <button class="header-btn" onclick="togglePanel()" title="Minimize">−</button>
+            </div>
+        </div>
+
+        <div class="panel-content">
+            <!-- System Status -->
+            <div class="section">
+                <div class="section-title">
+                    <span>⚙️</span>
+                    <span>System Control</span>
+                </div>
+                
+                <button class="feature-btn" onclick="initializeSystem()">
+                    <span class="icon">🚀</span>
+                    <span>Initialize System</span>
+                    <span class="status-indicator" id="system-status"></span>
+                </button>
+                
+                <button class="feature-btn" onclick="performHealthCheck()">
+                    <span class="icon">🏥</span>
+                    <span>Health Check</span>
+                </button>
+                
+                <button class="feature-btn" onclick="viewSystemStatus()">
+                    <span class="icon">📊</span>
+                    <span>View Status</span>
+                </button>
+                
+                <button class="feature-btn" onclick="runTests()">
+                    <span class="icon">🧪</span>
+                    <span>Run Tests</span>
+                </button>
+            </div>
+
+            <!-- Mode Switching -->
+            <div class="section">
+                <div class="section-title">
+                    <span>🔀</span>
+                    <span>Network Mode</span>
+                </div>
+                
+                <div class="mode-selector">
+                    <button class="mode-btn active" onclick="switchMode('web3')" data-mode="web3">
+                        Web3
+                    </button>
+                    <button class="mode-btn" onclick="switchMode('web4')" data-mode="web4">
+                        Web4 🧠
+                    </button>
+                    <button class="mode-btn" onclick="switchMode('neural')" data-mode="neural">
+                        Neural
+                    </button>
+                    <button class="mode-btn" onclick="switchMode('offline')" data-mode="offline">
+                        Offline
+                    </button>
+                </div>
+            </div>
+
+            <!-- Distributed Storage -->
+            <div class="section">
+                <div class="section-title">
+                    <span>💾</span>
+                    <span>Distributed Storage</span>
+                </div>
+                
+                <button class="feature-btn" onclick="storeFile()">
+                    <span class="icon">📤</span>
+                    <span>Store File</span>
+                </button>
+                
+                <button class="feature-btn" onclick="retrieveFile()">
+                    <span class="icon">📥</span>
+                    <span>Retrieve File</span>
+                </button>
+                
+                <button class="feature-btn" onclick="listFiles()">
+                    <span class="icon">📂</span>
+                    <span>List Files</span>
+                </button>
+                
+                <button class="feature-btn" onclick="storageStats()">
+                    <span class="icon">📊</span>
+                    <span>Storage Statistics</span>
+                </button>
+            </div>
+
+            <!-- Liquid Identity -->
+            <div class="section">
+                <div class="section-title">
+                    <span>🆔</span>
+                    <span>Liquid Identity</span>
+                </div>
+                
+                <button class="feature-btn" onclick="createIdentity()">
+                    <span class="icon">➕</span>
+                    <span>Create Identity</span>
+                </button>
+                
+                <button class="feature-btn" onclick="stakeAevCoin()">
+                    <span class="icon">💰</span>
+                    <span>Stake AevCoin</span>
+                </button>
+                
+                <button class="feature-btn" onclick="migrateIdentity()">
+                    <span class="icon">🔄</span>
+                    <span>Migrate Identity</span>
+                </button>
+                
+                <button class="feature-btn" onclick="identityStats()">
+                    <span class="icon">📊</span>
+                    <span>Identity Stats</span>
+                </button>
+            </div>
+
+            <!-- Neural Web -->
+            <div class="section">
+                <div class="section-title">
+                    <span>🧠</span>
+                    <span>Neural Network</span>
+                </div>
+                
+                <button class="feature-btn" onclick="activateNeuralWeb()">
+                    <span class="icon">⚡</span>
+                    <span>Activate Neural Web</span>
+                    <span class="status-indicator" id="neural-status"></span>
+                </button>
+                
+                <button class="feature-btn" onclick="storeKnowledge()">
+                    <span class="icon">📝</span>
+                    <span>Store Knowledge</span>
+                </button>
+                
+                <button class="feature-btn" onclick="retrieveKnowledge()">
+                    <span class="icon">🔍</span>
+                    <span>Retrieve Knowledge</span>
+                </button>
+                
+                <button class="feature-btn" onclick="neuralStats()">
+                    <span class="icon">📊</span>
+                    <span>Neural Statistics</span>
+                </button>
+            </div>
+
+            <!-- 3D Engine -->
+            <div class="section">
+                <div class="section-title">
+                    <span>🎨</span>
+                    <span>3D Engine</span>
+                </div>
+                
+                <button class="feature-btn" onclick="createScene()">
+                    <span class="icon">🎬</span>
+                    <span>Create Scene</span>
+                </button>
+                
+                <button class="feature-btn" onclick="loadModel()">
+                    <span class="icon">📦</span>
+                    <span>Load Model</span>
+                </button>
+                
+                <button class="feature-btn" onclick="show3DView()">
+                    <span class="icon">👁️</span>
+                    <span>Show 3D View</span>
+                </button>
+                
+                <button class="feature-btn" onclick="hide3DView()">
+                    <span class="icon">🙈</span>
+                    <span>Hide 3D View</span>
+                </button>
+            </div>
+
+            <!-- Aever Gaming -->
+            <div class="section">
+                <div class="section-title">
+                    <span>🎮</span>
+                    <span>Aever Gaming</span>
+                </div>
+                
+                <button class="feature-btn" onclick="createGame()">
+                    <span class="icon">🎯</span>
+                    <span>Create Game</span>
+                    <span class="status-indicator" id="game-status"></span>
+                </button>
+                
+                <button class="feature-btn" onclick="joinGame()">
+                    <span class="icon">🚪</span>
+                    <span>Join Game</span>
+                </button>
+                
+                <button class="feature-btn" onclick="endGame()">
+                    <span class="icon">🏁</span>
+                    <span>End Game</span>
+                </button>
+                
+                <button class="feature-btn" onclick="gamingStats()">
+                    <span class="icon">📊</span>
+                    <span>Gaming Stats</span>
+                </button>
+            </div>
+
+            <!-- Aevmer Streaming -->
+            <div class="section">
+                <div class="section-title">
+                    <span>📺</span>
+                    <span>Aevmer Streaming</span>
+                </div>
+                
+                <button class="feature-btn" onclick="startStream()">
+                    <span class="icon">🔴</span>
+                    <span>Start Stream</span>
+                    <span class="status-indicator" id="stream-status"></span>
+                </button>
+                
+                <button class="feature-btn" onclick="connectViewer()">
+                    <span class="icon">👤</span>
+                    <span>Connect Viewer</span>
+                </button>
+                
+                <button class="feature-btn" onclick="stopStream()">
+                    <span class="icon">⏹️</span>
+                    <span>Stop Stream</span>
+                </button>
+                
+                <button class="feature-btn" onclick="streamingStats()">
+                    <span class="icon">📊</span>
+                    <span>Streaming Stats</span>
+                </button>
+            </div>
+
+            <!-- System Stats -->
+            <div class="stats-bar">
+                <div class="stat-item">
+                    <span>Components:</span>
+                    <span class="stat-value" id="stat-components">0/8</span>
+                </div>
+                <div class="stat-item">
+                    <span>Peers:</span>
+                    <span class="stat-value" id="stat-peers">0</span>
+                </div>
+                <div class="stat-item">
+                    <span>Files:</span>
+                    <span class="stat-value" id="stat-files">0</span>
+                </div>
+                <div class="stat-item">
+                    <span>Uptime:</span>
+                    <span class="stat-value" id="stat-uptime">0s</span>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // Make panel draggable
+        let isDragging = false;
+        let currentX;
+        let currentY;
+        let initialX;
+        let initialY;
+
+        const panel = document.getElementById('neural-control-panel');
+        const header = panel.querySelector('.panel-header');
+
+        header.addEventListener('mousedown', dragStart);
+        document.addEventListener('mousemove', drag);
+        document.addEventListener('mouseup', dragEnd);
+
+        function dragStart(e) {
+            if (e.target.closest('.header-btn')) return;
+            
+            initialX = e.clientX - panel.offsetLeft;
+            initialY = e.clientY - panel.offsetTop;
+            isDragging = true;
+        }
+
+        function drag(e) {
+            if (isDragging) {
+                e.preventDefault();
+                currentX = e.clientX - initialX;
+                currentY = e.clientY - initialY;
+                panel.style.left = currentX + 'px';
+                panel.style.top = currentY + 'px';
+                panel.style.right = 'auto';
+            }
+        }
+
+        function dragEnd() {
+            isDragging = false;
+        }
+
+        // Toggle panel
+        function togglePanel() {
+            panel.classList.toggle('minimized');
+        }
+
+        // Click on minimized panel to restore
+        panel.addEventListener('click', function(e) {
+            if (panel.classList.contains('minimized') && e.target === panel) {
+                panel.classList.remove('minimized');
+            }
+        });
+
+        // Refresh panel
+        function refreshPanel() {
+            updateStats();
+            updateStatusIndicators();
+            console.log('🔄 Panel refreshed');
+        }
+
+        // Update statistics
+        function updateStats() {
+            if (window.NeuralWebSystem) {
+                const status = window.NeuralWebSystem.status();
+                document.getElementById('stat-components').textContent = 
+                    `${status.components?.length || 0}/8`;
+                
+                if (status.uptime) {
+                    document.getElementById('stat-uptime').textContent = 
+                        Math.floor(status.uptime / 1000) + 's';
+                }
+            }
+
+            // Update storage stats
+            const storage = window.NeuralWebSystem?.components?.get('storage');
+            if (storage) {
+                const stats = storage.getStatistics();
+                document.getElementById('stat-files').textContent = stats.files || 0;
+            }
+
+            // Update peer count
+            const network = window.NeuralWebSystem?.components?.get('storage')?.discovery;
+            if (network) {
+                const peers = network.getPeerCount();
+                document.getElementById('stat-peers').textContent = peers.connected || 0;
+            }
+        }
+
+        // Update status indicators
+        function updateStatusIndicators() {
+            // System status
+            const systemIndicator = document.getElementById('system-status');
+            if (window.NeuralWebSystem?.initialized) {
+                systemIndicator.className = 'status-indicator active';
+            } else {
+                systemIndicator.className = 'status-indicator inactive';
+            }
+
+            // Neural status
+            const neuralIndicator = document.getElementById('neural-status');
+            const neuralWeb = window.NeuralWebSystem?.components?.get('neuralWeb');
+            if (neuralWeb && neuralWeb.state === 'online') {
+                neuralIndicator.className = 'status-indicator active';
+            } else {
+                neuralIndicator.className = 'status-indicator inactive';
+            }
+
+            // Game status
+            const gameIndicator = document.getElementById('game-status');
+            const gaming = window.NeuralWebSystem?.components?.get('gaming');
+            if (gaming && gaming.gameState?.status === 'running') {
+                gameIndicator.className = 'status-indicator active';
+            } else {
+                gameIndicator.className = 'status-indicator inactive';
+            }
+
+            // Stream status
+            const streamIndicator = document.getElementById('stream-status');
+            const streaming = window.NeuralWebSystem?.components?.get('streaming');
+            if (streaming && streaming.streamState?.status === 'live') {
+                streamIndicator.className = 'status-indicator active';
+            } else {
+                streamIndicator.className = 'status-indicator inactive';
+            }
+        }
+
+        // Auto-refresh stats
+        setInterval(() => {
+            updateStats();
+            updateStatusIndicators();
+        }, 2000);
+
+        // Initial update
+        setTimeout(() => {
+            updateStats();
+            updateStatusIndicators();
+        }, 1000);
+
+        console.log('✅ Neural Web Control Panel loaded');
+    </script>
+
+    <!-- Include all feature functions -->
+    <script src="panel-functions.js"></script>
+</body>
+</html>

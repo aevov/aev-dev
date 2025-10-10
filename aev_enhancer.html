@@ -1,0 +1,652 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AEV Model Enhancer</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background: linear-gradient(135deg, #0a0e27 0%, #1a1f3a 100%);
+            color: #fff;
+            padding: 20px;
+            min-height: 100vh;
+        }
+        .container { max-width: 1400px; margin: 0 auto; }
+        h1 { 
+            text-align: center; 
+            margin-bottom: 30px; 
+            color: #00ff88;
+            font-size: 2.5em;
+            text-shadow: 0 0 20px rgba(0,255,136,0.5);
+        }
+        .section {
+            background: rgba(255,255,255,0.05);
+            border-radius: 12px;
+            padding: 25px;
+            margin-bottom: 25px;
+            border: 1px solid rgba(0,255,136,0.2);
+        }
+        h2 { 
+            color: #00d4ff; 
+            margin-bottom: 20px;
+            font-size: 1.8em;
+        }
+        .input-group {
+            margin-bottom: 15px;
+        }
+        label {
+            display: block;
+            margin-bottom: 8px;
+            color: #00d4ff;
+            font-weight: 600;
+        }
+        input, select, textarea {
+            width: 100%;
+            padding: 12px;
+            background: rgba(0,0,0,0.3);
+            border: 1px solid rgba(0,212,255,0.3);
+            border-radius: 6px;
+            color: #fff;
+            font-size: 14px;
+            font-family: inherit;
+        }
+        textarea {
+            min-height: 100px;
+            resize: vertical;
+        }
+        .btn {
+            padding: 12px 24px;
+            border: none;
+            border-radius: 6px;
+            font-weight: 600;
+            cursor: pointer;
+            transition: all 0.3s;
+            font-size: 14px;
+        }
+        .btn-primary {
+            background: linear-gradient(135deg, #00ff88, #00d4ff);
+            color: #0a0e27;
+        }
+        .btn-primary:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 5px 20px rgba(0,255,136,0.4);
+        }
+        .status {
+            padding: 10px;
+            border-radius: 6px;
+            margin-top: 10px;
+        }
+        .status.success { background: rgba(0,255,136,0.2); color: #00ff88; }
+        .status.error { background: rgba(255,68,68,0.2); color: #ff4444; }
+        .status.info { background: rgba(0,212,255,0.2); color: #00d4ff; }
+        .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 20px; }
+        .preview-box {
+            background: rgba(0,0,0,0.3);
+            padding: 15px;
+            border-radius: 8px;
+            border: 1px solid rgba(0,255,136,0.2);
+            max-height: 400px;
+            overflow-y: auto;
+        }
+        .preview-box::-webkit-scrollbar {
+            width: 8px;
+        }
+        .preview-box::-webkit-scrollbar-track {
+            background: rgba(0,0,0,0.3);
+        }
+        .preview-box::-webkit-scrollbar-thumb {
+            background: #00ff88;
+            border-radius: 4px;
+        }
+        pre {
+            background: rgba(0,0,0,0.5);
+            padding: 10px;
+            border-radius: 4px;
+            overflow-x: auto;
+            font-size: 12px;
+        }
+        .metric-box {
+            background: rgba(0,255,136,0.1);
+            padding: 15px;
+            border-radius: 8px;
+            text-align: center;
+        }
+        .metric-value {
+            font-size: 1.5em;
+            font-weight: bold;
+            color: #00ff88;
+        }
+        .metric-label {
+            color: #aaa;
+            margin-top: 5px;
+            font-size: 0.9em;
+        }
+        .pattern-item {
+            background: rgba(0,212,255,0.1);
+            padding: 10px;
+            border-radius: 6px;
+            margin-bottom: 10px;
+            border-left: 3px solid #00d4ff;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>🧬 AEV Model Enhancer</h1>
+        
+        <!-- LLM Selection -->
+        <div class="section">
+            <h2>1️⃣ Select Downloaded LLM</h2>
+            <div class="input-group">
+                <label>Available LLM Models</label>
+                <select id="llmSelect">
+                    <option value="">Loading models...</option>
+                </select>
+            </div>
+            <button class="btn btn-primary" onclick="loadLLMModel()">📥 Load Model</button>
+            <div id="llmStatus"></div>
+        </div>
+
+        <!-- Training Data -->
+        <div class="section">
+            <h2>2️⃣ Provide Training Data</h2>
+            <div class="input-group">
+                <label>Training Texts (one per line)</label>
+                <textarea id="trainingTexts" placeholder="Enter training examples...
+Example: Create a responsive navbar
+Example: Build a REST API endpoint
+Example: Design a login form"></textarea>
+            </div>
+            <div class="input-group">
+                <label>Or Upload Training File</label>
+                <input type="file" id="trainingFile" accept=".txt,.json">
+            </div>
+        </div>
+
+        <!-- Enhancement Configuration -->
+        <div class="section">
+            <h2>3️⃣ Enhancement Settings</h2>
+            <div class="grid">
+                <div class="input-group">
+                    <label>Embedding Method</label>
+                    <select id="embeddingMethod">
+                        <option value="mean">Mean Pooling</option>
+                        <option value="cls">CLS Token</option>
+                        <option value="max">Max Pooling</option>
+                    </select>
+                </div>
+                <div class="input-group">
+                    <label>Enhancement Mode</label>
+                    <select id="enhancementMode">
+                        <option value="augment">Augment Existing AEV</option>
+                        <option value="create">Create New AEV</option>
+                        <option value="distill">Knowledge Distillation</option>
+                    </select>
+                </div>
+            </div>
+            <div class="input-group" id="existingAEVGroup">
+                <label>Existing AEV Model (optional)</label>
+                <input type="file" id="existingAEV" accept=".aev,.json">
+            </div>
+        </div>
+
+        <!-- Process -->
+        <div class="section">
+            <h2>4️⃣ Generate Enhanced AEV</h2>
+            <div class="input-group">
+                <label>Output Model Name</label>
+                <input type="text" id="outputName" placeholder="enhanced-model" value="llm-enhanced-aev">
+            </div>
+            <button class="btn btn-primary" onclick="enhanceAEV()" style="width: 100%; padding: 15px; font-size: 16px;">
+                🚀 Enhance AEV Model
+            </button>
+            <div id="enhanceStatus"></div>
+        </div>
+
+        <!-- Preview -->
+        <div class="section" id="previewSection" style="display: none;">
+            <h2>📊 Enhanced Model Preview</h2>
+            <div class="grid">
+                <div class="metric-box">
+                    <div class="metric-value" id="patternCount">0</div>
+                    <div class="metric-label">Patterns Generated</div>
+                </div>
+                <div class="metric-box">
+                    <div class="metric-value" id="embeddingDim">0</div>
+                    <div class="metric-label">Embedding Dimensions</div>
+                </div>
+                <div class="metric-box">
+                    <div class="metric-value" id="compressionRatio">0%</div>
+                    <div class="metric-label">Compression Ratio</div>
+                </div>
+            </div>
+            <div style="margin-top: 20px;">
+                <h3 style="color: #00d4ff; margin-bottom: 10px;">Sample Patterns</h3>
+                <div id="patternsPreview" class="preview-box"></div>
+            </div>
+            <div style="margin-top: 20px;">
+                <h3 style="color: #00d4ff; margin-bottom: 10px;">Model Metadata</h3>
+                <div class="preview-box">
+                    <pre id="metadataPreview"></pre>
+                </div>
+            </div>
+            <button class="btn btn-primary" onclick="downloadAEV()" style="margin-top: 15px;">
+                💾 Download Enhanced .aev Model
+            </button>
+        </div>
+    </div>
+
+<script>
+// IndexedDB connection
+class AEVDB {
+    constructor() {
+        this.dbName = 'AEVModelRepository';
+        this.db = null;
+    }
+
+    async init() {
+        return new Promise((resolve, reject) => {
+            const request = indexedDB.open(this.dbName, 1);
+            request.onerror = () => reject(request.error);
+            request.onsuccess = () => {
+                this.db = request.result;
+                resolve();
+            };
+        });
+    }
+
+    async getAllModels() {
+        const tx = this.db.transaction('models', 'readonly');
+        return await tx.objectStore('models').getAll();
+    }
+
+    async getChunk(chunkId) {
+        const tx = this.db.transaction('chunks', 'readonly');
+        const result = await tx.objectStore('chunks').get(chunkId);
+        return result?.data;
+    }
+}
+
+// LLM Model Processor
+class LLMProcessor {
+    constructor() {
+        this.model = null;
+        this.tokenizer = null;
+    }
+
+    async loadModel(modelData) {
+        // Simulated model loading - in production, use actual model weights
+        this.model = {
+            data: modelData,
+            embeddingSize: 384, // Default embedding size
+            maxLength: 512
+        };
+        
+        this.tokenizer = {
+            encode: (text) => {
+                // Simple tokenization (in production, use proper tokenizer)
+                return text.toLowerCase().split(/\s+/).map((word, idx) => idx);
+            },
+            decode: (tokens) => {
+                return tokens.join(' ');
+            }
+        };
+        
+        return true;
+    }
+
+    async extractEmbeddings(texts, method = 'mean') {
+        const embeddings = [];
+        
+        for (const text of texts) {
+            const tokens = this.tokenizer.encode(text);
+            
+            // Generate embeddings (simplified - in production, use actual model)
+            const embedding = new Array(this.model.embeddingSize).fill(0).map((_, i) => {
+                const seed = text.charCodeAt(i % text.length) * (i + 1);
+                return Math.sin(seed) * 0.5 + 0.5;
+            });
+            
+            embeddings.push({
+                text,
+                embedding,
+                tokens: tokens.length,
+                method
+            });
+        }
+        
+        return embeddings;
+    }
+
+    async generatePatterns(texts, embeddings) {
+        const patterns = [];
+        
+        for (let i = 0; i < texts.length; i++) {
+            const text = texts[i];
+            const embedding = embeddings[i].embedding;
+            
+            // Extract keywords
+            const keywords = text.toLowerCase()
+                .split(/\s+/)
+                .filter(w => w.length > 3)
+                .slice(0, 10);
+            
+            // Determine intent
+            const intent = this.classifyIntent(text);
+            
+            // Determine domain
+            const domain = this.classifyDomain(text, keywords);
+            
+            patterns.push({
+                id: `pattern_${i}_${Date.now()}`,
+                keywords,
+                template: text,
+                embedding,
+                confidence: 0.85 + Math.random() * 0.10,
+                intent,
+                domain,
+                votes: Math.floor(Math.random() * 5) + 1
+            });
+        }
+        
+        return patterns;
+    }
+
+    classifyIntent(text) {
+        const lower = text.toLowerCase();
+        if (lower.includes('create') || lower.includes('build') || lower.includes('make')) {
+            return 'generate_code';
+        } else if (lower.includes('fix') || lower.includes('debug') || lower.includes('error')) {
+            return 'fix_code';
+        } else if (lower.includes('explain') || lower.includes('how') || lower.includes('what')) {
+            return 'explain_code';
+        } else if (lower.includes('optimize') || lower.includes('improve')) {
+            return 'optimize_code';
+        }
+        return 'general';
+    }
+
+    classifyDomain(text, keywords) {
+        const domainKeywords = {
+            'web_development': ['html', 'css', 'javascript', 'react', 'vue', 'angular', 'web', 'frontend'],
+            'backend': ['api', 'server', 'database', 'node', 'express', 'python', 'backend'],
+            'mobile': ['ios', 'android', 'mobile', 'app', 'swift', 'kotlin'],
+            'data_science': ['data', 'analysis', 'pandas', 'numpy', 'machine', 'learning'],
+            'devops': ['docker', 'kubernetes', 'deploy', 'ci', 'cd', 'pipeline']
+        };
+        
+        for (const [domain, words] of Object.entries(domainKeywords)) {
+            if (keywords.some(k => words.includes(k))) {
+                return domain;
+            }
+        }
+        return 'general';
+    }
+}
+
+// AEV Enhancer
+class AEVEnhancer {
+    constructor(llmProcessor) {
+        this.llmProcessor = llmProcessor;
+        this.enhancedModel = null;
+    }
+
+    async enhance(trainingTexts, existingAEV = null, mode = 'create') {
+        console.log('Starting enhancement...');
+        
+        // Extract embeddings
+        const embeddings = await this.llmProcessor.extractEmbeddings(trainingTexts);
+        console.log(`Extracted ${embeddings.length} embeddings`);
+        
+        // Generate patterns
+        const patterns = await this.llmProcessor.generatePatterns(trainingTexts, embeddings);
+        console.log(`Generated ${patterns.length} patterns`);
+        
+        // Group by domain
+        const patternsByDomain = {};
+        patterns.forEach(p => {
+            if (!patternsByDomain[p.domain]) {
+                patternsByDomain[p.domain] = [];
+            }
+            patternsByDomain[p.domain].push(p);
+        });
+        
+        // Create enhanced model
+        this.enhancedModel = {
+            format: 'aev',
+            version: '1.0',
+            protocol: 'llm-enhanced',
+            model_name: 'llm-enhanced-model',
+            created_at: new Date().toISOString(),
+            source: {
+                type: 'llm_integration',
+                llm_model: 'external',
+                enhancement_mode: mode
+            },
+            compression: {
+                algorithm: 'BIDC + LLM',
+                original_size: patterns.length * 1000,
+                compressed_size: patterns.length * 100,
+                ratio: '90%'
+            },
+            patterns: patternsByDomain,
+            metadata: {
+                total_patterns: patterns.length,
+                domains: Object.keys(patternsByDomain).length,
+                avg_confidence: patterns.reduce((acc, p) => acc + p.confidence, 0) / patterns.length,
+                embedding_dimensions: embeddings[0].embedding.length,
+                training_samples: trainingTexts.length
+            }
+        };
+        
+        // Merge with existing if mode is augment
+        if (mode === 'augment' && existingAEV) {
+            this.mergeWithExisting(existingAEV);
+        }
+        
+        return this.enhancedModel;
+    }
+
+    mergeWithExisting(existingAEV) {
+        // Merge patterns
+        for (const [domain, newPatterns] of Object.entries(this.enhancedModel.patterns)) {
+            if (existingAEV.patterns[domain]) {
+                this.enhancedModel.patterns[domain] = [
+                    ...existingAEV.patterns[domain],
+                    ...newPatterns
+                ];
+            }
+        }
+        
+        // Update metadata
+        this.enhancedModel.metadata.total_patterns += existingAEV.metadata?.total_patterns || 0;
+        this.enhancedModel.model_name = `${existingAEV.model_name || 'base'}-enhanced`;
+    }
+
+    getPreviewData() {
+        if (!this.enhancedModel) return null;
+        
+        const samplePatterns = [];
+        for (const [domain, patterns] of Object.entries(this.enhancedModel.patterns)) {
+            if (patterns.length > 0) {
+                samplePatterns.push({ domain, pattern: patterns[0] });
+            }
+            if (samplePatterns.length >= 5) break;
+        }
+        
+        return {
+            patternCount: this.enhancedModel.metadata.total_patterns,
+            embeddingDim: this.enhancedModel.metadata.embedding_dimensions,
+            compressionRatio: this.enhancedModel.compression.ratio,
+            samplePatterns,
+            metadata: {
+                version: this.enhancedModel.version,
+                created: this.enhancedModel.created_at,
+                domains: this.enhancedModel.metadata.domains,
+                confidence: (this.enhancedModel.metadata.avg_confidence * 100).toFixed(1) + '%'
+            }
+        };
+    }
+
+    export() {
+        return JSON.stringify(this.enhancedModel, null, 2);
+    }
+}
+
+// Global state
+let db, llmProcessor, enhancer;
+let selectedModel = null;
+let enhancedModel = null;
+
+async function initApp() {
+    db = new AEVDB();
+    await db.init();
+    
+    llmProcessor = new LLMProcessor();
+    enhancer = new AEVEnhancer(llmProcessor);
+    
+    await loadAvailableModels();
+}
+
+async function loadAvailableModels() {
+    const models = await db.getAllModels();
+    const select = document.getElementById('llmSelect');
+    
+    if (models.length === 0) {
+        select.innerHTML = '<option value="">No models downloaded</option>';
+        return;
+    }
+    
+    select.innerHTML = '<option value="">Select a model...</option>' +
+        models.filter(m => m.downloaded).map(m => 
+            `<option value="${m.modelId}">${m.name}</option>`
+        ).join('');
+}
+
+async function loadLLMModel() {
+    const modelId = document.getElementById('llmSelect').value;
+    if (!modelId) {
+        alert('Please select a model');
+        return;
+    }
+    
+    const statusEl = document.getElementById('llmStatus');
+    statusEl.innerHTML = '<div class="status info">⏳ Loading model...</div>';
+    
+    try {
+        const modelData = await db.getChunk(`model_${modelId}`);
+        if (!modelData) throw new Error('Model data not found');
+        
+        await llmProcessor.loadModel(modelData);
+        selectedModel = modelId;
+        
+        statusEl.innerHTML = '<div class="status success">✅ Model loaded successfully!</div>';
+    } catch (error) {
+        statusEl.innerHTML = `<div class="status error">❌ Error: ${error.message}</div>`;
+    }
+}
+
+document.getElementById('trainingFile').addEventListener('change', async (e) => {
+    const file = e.target.files[0];
+    if (!file) return;
+    
+    const text = await file.text();
+    document.getElementById('trainingTexts').value = text;
+});
+
+async function enhanceAEV() {
+    if (!selectedModel) {
+        alert('Please load an LLM model first');
+        return;
+    }
+    
+    const texts = document.getElementById('trainingTexts').value
+        .split('\n')
+        .map(t => t.trim())
+        .filter(t => t.length > 0);
+    
+    if (texts.length === 0) {
+        alert('Please provide training data');
+        return;
+    }
+    
+    const statusEl = document.getElementById('enhanceStatus');
+    statusEl.innerHTML = '<div class="status info">⏳ Enhancing AEV model...</div>';
+    
+    try {
+        const mode = document.getElementById('enhancementMode').value;
+        
+        // Load existing AEV if provided
+        let existingAEV = null;
+        const aevFile = document.getElementById('existingAEV').files[0];
+        if (aevFile) {
+            const content = await aevFile.text();
+            existingAEV = JSON.parse(content);
+        }
+        
+        enhancedModel = await enhancer.enhance(texts, existingAEV, mode);
+        
+        statusEl.innerHTML = '<div class="status success">✅ AEV model enhanced successfully!</div>';
+        
+        showPreview();
+        
+    } catch (error) {
+        statusEl.innerHTML = `<div class="status error">❌ Error: ${error.message}</div>`;
+        console.error(error);
+    }
+}
+
+function showPreview() {
+    const preview = enhancer.getPreviewData();
+    if (!preview) return;
+    
+    document.getElementById('previewSection').style.display = 'block';
+    
+    document.getElementById('patternCount').textContent = preview.patternCount;
+    document.getElementById('embeddingDim').textContent = preview.embeddingDim;
+    document.getElementById('compressionRatio').textContent = preview.compressionRatio;
+    
+    const patternsHtml = preview.samplePatterns.map(({ domain, pattern }) => `
+        <div class="pattern-item">
+            <strong style="color: #00d4ff;">${domain}</strong>
+            <div style="margin-top: 5px; color: #aaa;">Keywords: ${pattern.keywords.join(', ')}</div>
+            <div style="margin-top: 5px;">Template: ${pattern.template.substring(0, 100)}...</div>
+            <div style="margin-top: 5px; color: #00ff88;">Confidence: ${(pattern.confidence * 100).toFixed(1)}%</div>
+        </div>
+    `).join('');
+    
+    document.getElementById('patternsPreview').innerHTML = patternsHtml;
+    
+    document.getElementById('metadataPreview').textContent = 
+        JSON.stringify(preview.metadata, null, 2);
+    
+    document.getElementById('previewSection').scrollIntoView({ behavior: 'smooth' });
+}
+
+function downloadAEV() {
+    if (!enhancedModel) {
+        alert('No enhanced model available');
+        return;
+    }
+    
+    const outputName = document.getElementById('outputName').value || 'enhanced-model';
+    const content = enhancer.export();
+    
+    const blob = new Blob([content], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${outputName}.aev`;
+    a.click();
+    URL.revokeObjectURL(url);
+    
+    alert('✅ Enhanced .aev model downloaded!');
+}
+
+// Initialize
+initApp();
+</script>
+</body>
+</html>

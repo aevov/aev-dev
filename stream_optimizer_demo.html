@@ -1,0 +1,465 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Aevmer Streamer - Intersection Observer Demo</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background: #0a0a0a;
+            color: #fff;
+            overflow-x: hidden;
+        }
+
+        #stream-container {
+            width: 100%;
+            height: 100vh;
+            overflow-y: auto;
+            overflow-x: hidden;
+        }
+
+        .stream-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(400px, 1fr));
+            gap: 20px;
+            padding: 20px;
+        }
+
+        .stream-card {
+            background: rgba(255, 255, 255, 0.05);
+            border-radius: 12px;
+            overflow: hidden;
+            position: relative;
+            transition: transform 0.3s, box-shadow 0.3s;
+        }
+
+        .stream-card:hover {
+            transform: translateY(-5px);
+            box-shadow: 0 10px 30px rgba(0, 212, 255, 0.3);
+        }
+
+        .stream-video {
+            width: 100%;
+            aspect-ratio: 16/9;
+            background: #000;
+            display: block;
+        }
+
+        .stream-info {
+            padding: 15px;
+            background: rgba(0, 0, 0, 0.3);
+        }
+
+        .stream-title {
+            font-size: 16px;
+            font-weight: 600;
+            margin-bottom: 8px;
+            color: #00d4ff;
+        }
+
+        .stream-stats {
+            display: flex;
+            gap: 15px;
+            font-size: 12px;
+            opacity: 0.8;
+        }
+
+        .quality-badge {
+            position: absolute;
+            top: 10px;
+            right: 10px;
+            padding: 6px 12px;
+            border-radius: 6px;
+            font-size: 11px;
+            font-weight: 600;
+            background: rgba(0, 0, 0, 0.7);
+            border: 1px solid;
+            z-index: 10;
+        }
+
+        .quality-4k { border-color: #ff6b6b; color: #ff6b6b; }
+        .quality-1080p { border-color: #00ff88; color: #00ff88; }
+        .quality-720p { border-color: #ffd700; color: #ffd700; }
+        .quality-360p { border-color: #ff9f0a; color: #ff9f0a; }
+        .quality-poster { border-color: #666; color: #666; }
+
+        .zone-indicator {
+            position: absolute;
+            top: 10px;
+            left: 10px;
+            padding: 6px 12px;
+            border-radius: 6px;
+            font-size: 11px;
+            font-weight: 600;
+            background: rgba(0, 0, 0, 0.7);
+            z-index: 10;
+        }
+
+        .zone-focus { background: rgba(0, 255, 0, 0.3); color: #0f0; }
+        .zone-primary { background: rgba(0, 255, 136, 0.3); color: #00ff88; }
+        .zone-secondary { background: rgba(255, 255, 0, 0.3); color: #ff0; }
+        .zone-thumbnail { background: rgba(255, 159, 10, 0.3); color: #ff9f0a; }
+        .zone-offscreen { background: rgba(102, 102, 102, 0.3); color: #666; }
+
+        #control-panel {
+            position: fixed;
+            bottom: 20px;
+            left: 20px;
+            background: rgba(0, 0, 0, 0.9);
+            padding: 20px;
+            border-radius: 12px;
+            border: 2px solid #00d4ff;
+            z-index: 1000;
+        }
+
+        .btn {
+            padding: 10px 20px;
+            background: linear-gradient(135deg, #00d4ff 0%, #0099ff 100%);
+            border: none;
+            border-radius: 8px;
+            color: #fff;
+            font-weight: 600;
+            cursor: pointer;
+            margin: 5px;
+        }
+
+        .btn:hover {
+            transform: translateY(-2px);
+        }
+
+        #metrics {
+            position: fixed;
+            top: 20px;
+            left: 20px;
+            background: rgba(0, 0, 0, 0.9);
+            padding: 20px;
+            border-radius: 12px;
+            border: 2px solid #00ff88;
+            z-index: 1000;
+            min-width: 280px;
+        }
+
+        .metric-row {
+            display: flex;
+            justify-content: space-between;
+            padding: 8px 0;
+            border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+        }
+
+        .metric-label {
+            opacity: 0.8;
+        }
+
+        .metric-value {
+            font-weight: 600;
+            color: #00ff88;
+        }
+
+        .bandwidth-bar {
+            width: 100%;
+            height: 20px;
+            background: rgba(255, 255, 255, 0.1);
+            border-radius: 10px;
+            overflow: hidden;
+            margin-top: 10px;
+        }
+
+        .bandwidth-fill {
+            height: 100%;
+            background: linear-gradient(90deg, #00ff88 0%, #00d4ff 100%);
+            transition: width 0.3s;
+        }
+
+        .legend {
+            position: fixed;
+            top: 20px;
+            right: 20px;
+            background: rgba(0, 0, 0, 0.9);
+            padding: 15px;
+            border-radius: 12px;
+            border: 2px solid #667eea;
+            z-index: 1000;
+        }
+
+        .legend-item {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            margin: 8px 0;
+            font-size: 13px;
+        }
+
+        .legend-color {
+            width: 20px;
+            height: 20px;
+            border-radius: 4px;
+        }
+    </style>
+</head>
+<body>
+    <div id="stream-container">
+        <div class="stream-grid" id="stream-grid"></div>
+    </div>
+
+    <div id="metrics">
+        <h3 style="color: #00ff88; margin-bottom: 15px;">📊 Stream Metrics</h3>
+        <div class="metric-row">
+            <span class="metric-label">Total Streams</span>
+            <span class="metric-value" id="total-streams">0</span>
+        </div>
+        <div class="metric-row">
+            <span class="metric-label">Active Streams</span>
+            <span class="metric-value" id="active-streams">0</span>
+        </div>
+        <div class="metric-row">
+            <span class="metric-label">Bandwidth</span>
+            <span class="metric-value" id="bandwidth">0 Mbps</span>
+        </div>
+        <div class="metric-row">
+            <span class="metric-label">Network Speed</span>
+            <span class="metric-value" id="network-speed">0 Mbps</span>
+        </div>
+        <div class="bandwidth-bar">
+            <div class="bandwidth-fill" id="bandwidth-fill" style="width: 0%"></div>
+        </div>
+    </div>
+
+    <div class="legend">
+        <h3 style="color: #667eea; margin-bottom: 10px;">Quality Zones</h3>
+        <div class="legend-item">
+            <div class="legend-color" style="background: #0f0;"></div>
+            <span>Focus (4K/Source)</span>
+        </div>
+        <div class="legend-item">
+            <div class="legend-color" style="background: #00ff88;"></div>
+            <span>Primary (1080p)</span>
+        </div>
+        <div class="legend-item">
+            <div class="legend-color" style="background: #ff0;"></div>
+            <span>Secondary (720p)</span>
+        </div>
+        <div class="legend-item">
+            <div class="legend-color" style="background: #ff9f0a;"></div>
+            <span>Thumbnail (360p)</span>
+        </div>
+        <div class="legend-item">
+            <div class="legend-color" style="background: #666;"></div>
+            <span>Offscreen (Paused)</span>
+        </div>
+    </div>
+
+    <div id="control-panel">
+        <h3 style="color: #00d4ff; margin-bottom: 10px;">Controls</h3>
+        <button class="btn" onclick="addStreams(4)">Add 4 Streams</button>
+        <button class="btn" onclick="addStreams(12)">Add 12 Streams</button>
+        <br>
+        <button class="btn" onclick="toggleDebug()">Toggle Debug</button>
+        <button class="btn" onclick="clearStreams()">Clear All</button>
+    </div>
+
+    <!-- Include the optimizer -->
+    <script src="aevmer_stream_intersection_optimizer.js"></script>
+
+    <script>
+        // Demo state
+        let streamCount = 0;
+        const demoVideos = [
+            'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4',
+            'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ElephantsDream.mp4',
+            'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4',
+            'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerEscapes.mp4',
+            'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerFun.mp4',
+            'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerJoyrides.mp4'
+        ];
+
+        // Initialize optimizer
+        async function init() {
+            await StreamIntersectionOptimizer.init('#stream-container');
+
+            // Configure
+            StreamIntersectionOptimizer.config.debug = false;
+            StreamIntersectionOptimizer.config.streaming.maxConcurrentStreams = 4;
+
+            // Add initial streams
+            addStreams(8);
+
+            // Update metrics
+            updateMetrics();
+
+            console.log('✅ Demo initialized');
+            console.log('Scroll to see quality adaptation in action!');
+        }
+
+        // Add streams
+        function addStreams(count) {
+            const grid = document.getElementById('stream-grid');
+
+            for (let i = 0; i < count; i++) {
+                const card = createStreamCard();
+                grid.appendChild(card);
+            }
+        }
+
+        // Create stream card
+        function createStreamCard() {
+            streamCount++;
+
+            const card = document.createElement('div');
+            card.className = 'stream-card';
+
+            const video = document.createElement('video');
+            video.className = 'stream-video';
+            video.muted = true;
+            video.loop = true;
+            video.playsInline = true;
+            video.src = demoVideos[streamCount % demoVideos.length];
+
+            const qualityBadge = document.createElement('div');
+            qualityBadge.className = 'quality-badge';
+            qualityBadge.textContent = 'Loading...';
+
+            const zoneBadge = document.createElement('div');
+            zoneBadge.className = 'zone-indicator';
+            zoneBadge.textContent = 'Offscreen';
+
+            const info = document.createElement('div');
+            info.className = 'stream-info';
+            info.innerHTML = `
+                <div class="stream-title">Stream ${streamCount}</div>
+                <div class="stream-stats">
+                    <span>👁️ Viewers: ${Math.floor(Math.random() * 1000)}</span>
+                    <span>⏱️ Live</span>
+                </div>
+            `;
+
+            card.appendChild(video);
+            card.appendChild(qualityBadge);
+            card.appendChild(zoneBadge);
+            card.appendChild(info);
+
+            // Register with optimizer
+            const stream = StreamIntersectionOptimizer.registerStream(video, {
+                id: `stream-${streamCount}`,
+                type: 'video',
+                source: video.src,
+                sources: {
+                    '4k': video.src,
+                    '1080p': video.src,
+                    '720p': video.src,
+                    '360p': video.src,
+                    'poster': video.poster || ''
+                }
+            });
+
+            // Listen for quality changes
+            video.addEventListener('quality:changed', (e) => {
+                qualityBadge.textContent = e.detail.quality.toUpperCase();
+                qualityBadge.className = `quality-badge quality-${e.detail.quality}`;
+
+                zoneBadge.textContent = e.detail.zone.toUpperCase();
+                zoneBadge.className = `zone-indicator zone-${e.detail.zone}`;
+
+                console.log(`Stream ${stream.id}: ${e.detail.quality} (${e.detail.zone})`);
+            });
+
+            // Auto-play when visible
+            video.addEventListener('play', () => {
+                console.log(`▶️ Playing: Stream ${stream.id}`);
+            });
+
+            video.addEventListener('pause', () => {
+                console.log(`⏸️ Paused: Stream ${stream.id}`);
+            });
+
+            return card;
+        }
+
+        // Clear all streams
+        function clearStreams() {
+            const grid = document.getElementById('stream-grid');
+            const videos = grid.querySelectorAll('video');
+
+            videos.forEach(video => {
+                StreamIntersectionOptimizer.unregisterStream(video);
+            });
+
+            grid.innerHTML = '';
+            streamCount = 0;
+        }
+
+        // Toggle debug
+        function toggleDebug() {
+            StreamIntersectionOptimizer.config.debug = !StreamIntersectionOptimizer.config.debug;
+            
+            if (StreamIntersectionOptimizer.config.debug) {
+                StreamIntersectionOptimizer.createDebugPanel();
+            } else {
+                const panel = document.getElementById('stream-debug-panel');
+                if (panel) panel.remove();
+            }
+        }
+
+        // Update metrics
+        function updateMetrics() {
+            const metrics = StreamIntersectionOptimizer.getMetrics();
+            const bandwidth = StreamIntersectionOptimizer.state.bandwidthUsage;
+            const networkSpeed = StreamIntersectionOptimizer.state.networkSpeed;
+
+            document.getElementById('total-streams').textContent = metrics.totalStreams;
+            document.getElementById('active-streams').textContent = metrics.activeStreams;
+            document.getElementById('bandwidth').textContent = (bandwidth / 1000).toFixed(2) + ' Mbps';
+            document.getElementById('network-speed').textContent = (networkSpeed / 1000).toFixed(2) + ' Mbps';
+
+            const usagePercent = (bandwidth / networkSpeed) * 100;
+            document.getElementById('bandwidth-fill').style.width = Math.min(100, usagePercent) + '%';
+
+            // Change color based on usage
+            const fill = document.getElementById('bandwidth-fill');
+            if (usagePercent > 90) {
+                fill.style.background = 'linear-gradient(90deg, #ff6b6b 0%, #ee5a6f 100%)';
+            } else if (usagePercent > 70) {
+                fill.style.background = 'linear-gradient(90deg, #ffd700 0%, #ff9f0a 100%)';
+            } else {
+                fill.style.background = 'linear-gradient(90deg, #00ff88 0%, #00d4ff 100%)';
+            }
+
+            requestAnimationFrame(updateMetrics);
+        }
+
+        // Initialize on load
+        if (document.readyState === 'loading') {
+            document.addEventListener('DOMContentLoaded', init);
+        } else {
+            init();
+        }
+
+        console.log(`
+📺 AEVMER STREAMER DEMO
+
+🎯 WHAT TO OBSERVE:
+- Scroll to see quality automatically adjust
+- Visible streams = High quality (1080p)
+- Partially visible = Medium quality (720p)
+- Offscreen = Paused (saves bandwidth!)
+- Max 4 streams active at once
+- Bandwidth stays under limit
+
+💡 KEY FEATURES:
+- Auto quality switching based on visibility
+- Bandwidth-aware stream management
+- Audio ducking for background streams
+- Predictive buffering
+- Network condition adaptation
+
+🎮 CONTROLS:
+- Add 4/12 Streams: Spawn more streams
+- Toggle Debug: Show detailed metrics
+- Clear All: Remove all streams
+- Scroll: See optimization in action!
+        `);
+    </script>
+</body>
+</html>

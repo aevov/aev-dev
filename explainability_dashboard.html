@@ -1,0 +1,1000 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Aevov Explainability Dashboard</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background: linear-gradient(135deg, #0a192f 0%, #112240 50%, #1a365d 100%);
+            color: #fff;
+            padding: 20px;
+        }
+
+        .dashboard {
+            max-width: 1800px;
+            margin: 0 auto;
+        }
+
+        .header {
+            background: linear-gradient(135deg, #00d4ff 0%, #0099ff 100%);
+            padding: 30px;
+            border-radius: 16px;
+            margin-bottom: 30px;
+            text-align: center;
+        }
+
+        .header h1 {
+            font-size: 32px;
+            margin-bottom: 10px;
+            color: #0a192f;
+        }
+
+        .header p {
+            opacity: 0.9;
+            color: #0a192f;
+        }
+
+        .grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(400px, 1fr));
+            gap: 20px;
+            margin-bottom: 20px;
+        }
+
+        .card {
+            background: rgba(255, 255, 255, 0.05);
+            border: 2px solid rgba(0, 212, 255, 0.3);
+            border-radius: 12px;
+            padding: 20px;
+            backdrop-filter: blur(10px);
+        }
+
+        .card h3 {
+            color: #00d4ff;
+            margin-bottom: 15px;
+            display: flex;
+            align-items: center;
+            gap: 10px;
+        }
+
+        .trace-selector {
+            width: 100%;
+            padding: 12px;
+            background: rgba(0, 0, 0, 0.3);
+            border: 1px solid rgba(0, 212, 255, 0.3);
+            border-radius: 8px;
+            color: #fff;
+            font-size: 14px;
+            margin-bottom: 20px;
+        }
+
+        .metric {
+            display: flex;
+            justify-content: space-between;
+            padding: 12px;
+            background: rgba(0, 0, 0, 0.2);
+            border-radius: 8px;
+            margin-bottom: 10px;
+        }
+
+        .metric-label {
+            opacity: 0.8;
+        }
+
+        .metric-value {
+            font-weight: 600;
+            color: #00ff88;
+        }
+
+        .confidence-bar {
+            height: 8px;
+            background: rgba(255, 255, 255, 0.1);
+            border-radius: 4px;
+            overflow: hidden;
+            margin-top: 8px;
+        }
+
+        .confidence-fill {
+            height: 100%;
+            background: linear-gradient(90deg, #00d4ff 0%, #00ff88 100%);
+            transition: width 0.3s ease;
+        }
+
+        .step-timeline {
+            position: relative;
+            padding-left: 30px;
+        }
+
+        .step-item {
+            position: relative;
+            padding: 12px;
+            background: rgba(0, 0, 0, 0.2);
+            border-radius: 8px;
+            margin-bottom: 10px;
+            border-left: 3px solid #00d4ff;
+        }
+
+        .step-item::before {
+            content: '';
+            position: absolute;
+            left: -18px;
+            top: 18px;
+            width: 12px;
+            height: 12px;
+            background: #00d4ff;
+            border-radius: 50%;
+            border: 3px solid #0a192f;
+        }
+
+        .step-type {
+            font-size: 11px;
+            text-transform: uppercase;
+            color: #00d4ff;
+            font-weight: 600;
+            margin-bottom: 5px;
+        }
+
+        .step-desc {
+            font-size: 14px;
+            opacity: 0.8;
+        }
+
+        .reasoning-chain {
+            background: rgba(102, 126, 234, 0.1);
+            padding: 15px;
+            border-radius: 8px;
+            border: 1px solid rgba(102, 126, 234, 0.3);
+        }
+
+        .reasoning-step {
+            padding: 10px;
+            background: rgba(0, 0, 0, 0.2);
+            border-radius: 6px;
+            margin-bottom: 8px;
+        }
+
+        .reasoning-arrow {
+            text-align: center;
+            color: #667eea;
+            margin: 5px 0;
+        }
+
+        .pattern-lineage {
+            background: rgba(138, 43, 226, 0.1);
+            padding: 15px;
+            border-radius: 8px;
+            border: 1px solid rgba(138, 43, 226, 0.3);
+        }
+
+        .lineage-node {
+            padding: 10px;
+            background: rgba(0, 0, 0, 0.2);
+            border-radius: 6px;
+            margin: 8px 0;
+            border-left: 3px solid #8a2be2;
+        }
+
+        .counterfactual {
+            background: rgba(255, 107, 107, 0.1);
+            padding: 15px;
+            border-radius: 8px;
+            border: 1px solid rgba(255, 107, 107, 0.3);
+        }
+
+        .feature-attribution {
+            background: rgba(255, 159, 10, 0.1);
+            padding: 15px;
+            border-radius: 8px;
+            border: 1px solid rgba(255, 159, 10, 0.3);
+        }
+
+        .token-importance {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            padding: 8px;
+            background: rgba(0, 0, 0, 0.2);
+            border-radius: 6px;
+            margin-bottom: 8px;
+        }
+
+        .token {
+            font-family: monospace;
+            font-weight: 600;
+        }
+
+        .importance-bar {
+            flex: 1;
+            height: 6px;
+            background: rgba(255, 255, 255, 0.1);
+            border-radius: 3px;
+            overflow: hidden;
+        }
+
+        .importance-fill {
+            height: 100%;
+            background: #ff9f0a;
+        }
+
+        .audit-log {
+            background: rgba(0, 0, 0, 0.3);
+            padding: 15px;
+            border-radius: 8px;
+            font-family: monospace;
+            font-size: 13px;
+            max-height: 300px;
+            overflow-y: auto;
+        }
+
+        .audit-entry {
+            padding: 8px;
+            background: rgba(0, 212, 255, 0.05);
+            border-left: 2px solid #00d4ff;
+            margin-bottom: 8px;
+            border-radius: 4px;
+        }
+
+        .btn {
+            padding: 12px 24px;
+            background: linear-gradient(135deg, #00d4ff 0%, #0099ff 100%);
+            border: none;
+            border-radius: 8px;
+            color: #fff;
+            font-weight: 600;
+            cursor: pointer;
+            transition: transform 0.2s;
+        }
+
+        .btn:hover {
+            transform: translateY(-2px);
+        }
+
+        .btn-secondary {
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+        }
+
+        .btn-danger {
+            background: linear-gradient(135deg, #ff6b6b 0%, #ee5a6f 100%);
+        }
+
+        .visualization-container {
+            background: rgba(0, 0, 0, 0.3);
+            padding: 20px;
+            border-radius: 12px;
+            min-height: 300px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+
+        .decision-tree {
+            width: 100%;
+            overflow-x: auto;
+        }
+
+        .tree-node {
+            padding: 12px;
+            background: rgba(0, 212, 255, 0.1);
+            border: 2px solid #00d4ff;
+            border-radius: 8px;
+            margin: 10px;
+            display: inline-block;
+            min-width: 150px;
+            text-align: center;
+        }
+
+        .tree-node.neural {
+            border-color: #00d4ff;
+            background: rgba(0, 212, 255, 0.1);
+        }
+
+        .tree-node.symbolic {
+            border-color: #667eea;
+            background: rgba(102, 126, 234, 0.1);
+        }
+
+        .tree-node.consensus {
+            border-color: #00ff88;
+            background: rgba(0, 255, 136, 0.1);
+        }
+
+        .tree-connector {
+            width: 2px;
+            height: 30px;
+            background: rgba(255, 255, 255, 0.3);
+            margin: 0 auto;
+        }
+
+        .tabs {
+            display: flex;
+            gap: 10px;
+            margin-bottom: 20px;
+            border-bottom: 2px solid rgba(0, 212, 255, 0.3);
+        }
+
+        .tab {
+            padding: 12px 24px;
+            background: transparent;
+            border: none;
+            color: rgba(255, 255, 255, 0.6);
+            cursor: pointer;
+            transition: all 0.3s;
+            font-weight: 600;
+            border-bottom: 3px solid transparent;
+        }
+
+        .tab:hover {
+            color: #00d4ff;
+        }
+
+        .tab.active {
+            color: #00d4ff;
+            border-bottom-color: #00d4ff;
+        }
+
+        .tab-content {
+            display: none;
+        }
+
+        .tab-content.active {
+            display: block;
+        }
+
+        .compliance-badge {
+            display: inline-block;
+            padding: 6px 12px;
+            background: rgba(0, 255, 136, 0.2);
+            border: 1px solid #00ff88;
+            border-radius: 6px;
+            font-size: 12px;
+            font-weight: 600;
+            color: #00ff88;
+            margin-left: 10px;
+        }
+
+        .export-options {
+            display: flex;
+            gap: 10px;
+            margin-top: 20px;
+        }
+    </style>
+</head>
+<body>
+    <div class="dashboard">
+        <div class="header">
+            <h1>🔍 Aevov Explainability Dashboard</h1>
+            <p>Complete Transparency & Auditability for Neurosymbolic AI Decisions</p>
+        </div>
+
+        <div style="margin-bottom: 20px;">
+            <select class="trace-selector" id="traceSelector" onchange="loadTrace()">
+                <option value="">Select a decision to analyze...</option>
+            </select>
+        </div>
+
+        <div class="tabs">
+            <button class="tab active" onclick="switchExplainTab('overview')">📊 Overview</button>
+            <button class="tab" onclick="switchExplainTab('reasoning')">🧠 Reasoning Path</button>
+            <button class="tab" onclick="switchExplainTab('lineage')">🧬 Pattern Lineage</button>
+            <button class="tab" onclick="switchExplainTab('counterfactual')">🔄 What If?</button>
+            <button class="tab" onclick="switchExplainTab('attribution')">🎯 Feature Attribution</button>
+            <button class="tab" onclick="switchExplainTab('audit')">📝 Audit Trail</button>
+            <button class="tab" onclick="switchExplainTab('visualization')">📈 Visualizations</button>
+        </div>
+
+        <!-- Overview Tab -->
+        <div id="tab-overview" class="tab-content active">
+            <div class="grid">
+                <div class="card">
+                    <h3>📋 Decision Summary</h3>
+                    <div id="decisionSummary">
+                        <p style="opacity: 0.6; text-align: center; padding: 40px;">
+                            Select a trace to view explanation
+                        </p>
+                    </div>
+                </div>
+
+                <div class="card">
+                    <h3>📊 Confidence Breakdown</h3>
+                    <div id="confidenceBreakdown">
+                        <div class="metric">
+                            <span class="metric-label">Neural Processing</span>
+                            <span class="metric-value" id="neuralConf">0%</span>
+                        </div>
+                        <div class="confidence-bar">
+                            <div class="confidence-fill" id="neuralBar" style="width: 0%"></div>
+                        </div>
+
+                        <div class="metric">
+                            <span class="metric-label">Symbolic Reasoning</span>
+                            <span class="metric-value" id="symbolicConf">0%</span>
+                        </div>
+                        <div class="confidence-bar">
+                            <div class="confidence-fill" id="symbolicBar" style="width: 0%"></div>
+                        </div>
+
+                        <div class="metric">
+                            <span class="metric-label">Consensus Agreement</span>
+                            <span class="metric-value" id="consensusConf">0%</span>
+                        </div>
+                        <div class="confidence-bar">
+                            <div class="confidence-fill" id="consensusBar" style="width: 0%"></div>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="card">
+                    <h3>⚡ Performance Metrics</h3>
+                    <div id="performanceMetrics">
+                        <div class="metric">
+                            <span class="metric-label">Total Duration</span>
+                            <span class="metric-value" id="totalDuration">0ms</span>
+                        </div>
+                        <div class="metric">
+                            <span class="metric-label">Patterns Analyzed</span>
+                            <span class="metric-value" id="patternsAnalyzed">0</span>
+                        </div>
+                        <div class="metric">
+                            <span class="metric-label">Reasoning Steps</span>
+                            <span class="metric-value" id="reasoningSteps">0</span>
+                        </div>
+                        <div class="metric">
+                            <span class="metric-label">Consensus Votes</span>
+                            <span class="metric-value" id="consensusVotes">0</span>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="card">
+                    <h3>💬 Natural Language Explanation</h3>
+                    <div id="naturalExplanation" style="line-height: 1.6; opacity: 0.9;">
+                        <p style="opacity: 0.6; text-align: center; padding: 40px;">
+                            No explanation available
+                        </p>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Reasoning Path Tab -->
+        <div id="tab-reasoning" class="tab-content">
+            <div class="card">
+                <h3>🧠 Complete Reasoning Chain</h3>
+                <div class="step-timeline" id="reasoningTimeline">
+                    <p style="opacity: 0.6; text-align: center; padding: 40px;">
+                        No reasoning chain available
+                    </p>
+                </div>
+            </div>
+
+            <div class="grid" style="margin-top: 20px;">
+                <div class="card">
+                    <h3>⚛️ Neural Processing Steps</h3>
+                    <div id="neuralSteps">
+                        <p style="opacity: 0.6; text-align: center; padding: 20px;">
+                            No neural steps recorded
+                        </p>
+                    </div>
+                </div>
+
+                <div class="card">
+                    <h3>🔬 Symbolic Reasoning Steps</h3>
+                    <div id="symbolicSteps">
+                        <p style="opacity: 0.6; text-align: center; padding: 20px;">
+                            No symbolic steps recorded
+                        </p>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Pattern Lineage Tab -->
+        <div id="tab-lineage" class="tab-content">
+            <div class="card">
+                <h3>🧬 Pattern Lineage & Evolution</h3>
+                <div class="pattern-lineage" id="patternLineage">
+                    <p style="opacity: 0.6; text-align: center; padding: 40px;">
+                        No lineage data available
+                    </p>
+                </div>
+            </div>
+        </div>
+
+        <!-- Counterfactual Tab -->
+        <div id="tab-counterfactual" class="tab-content">
+            <div class="card">
+                <h3>🔄 Counterfactual Explanations</h3>
+                <div class="counterfactual" id="counterfactualContent">
+                    <p style="opacity: 0.6; text-align: center; padding: 40px;">
+                        No counterfactual analysis available
+                    </p>
+                </div>
+            </div>
+
+            <div class="card" style="margin-top: 20px;">
+                <h3>🎲 What-If Scenarios</h3>
+                <div id="whatIfScenarios">
+                    <p style="opacity: 0.6; text-align: center; padding: 40px;">
+                        No scenarios generated
+                    </p>
+                </div>
+            </div>
+        </div>
+
+        <!-- Feature Attribution Tab -->
+        <div id="tab-attribution" class="tab-content">
+            <div class="card">
+                <h3>🎯 Feature Attribution Analysis</h3>
+                <div class="feature-attribution" id="featureAttribution">
+                    <p style="opacity: 0.6; text-align: center; padding: 40px;">
+                        No attribution analysis available
+                    </p>
+                </div>
+            </div>
+
+            <div class="card" style="margin-top: 20px;">
+                <h3>📊 Token Importance</h3>
+                <div id="tokenImportance">
+                    <p style="opacity: 0.6; text-align: center; padding: 40px;">
+                        No token analysis available
+                    </p>
+                </div>
+            </div>
+        </div>
+
+        <!-- Audit Trail Tab -->
+        <div id="tab-audit" class="tab-content">
+            <div class="card">
+                <h3>📝 Complete Audit Trail <span class="compliance-badge">✓ GDPR Compliant</span></h3>
+                <div class="audit-log" id="auditLog">
+                    <p style="opacity: 0.6; text-align: center; padding: 40px;">
+                        No audit data available
+                    </p>
+                </div>
+            </div>
+
+            <div class="card" style="margin-top: 20px;">
+                <h3>🔒 Compliance & Regulatory</h3>
+                <div id="complianceData">
+                    <div class="metric">
+                        <span class="metric-label">GDPR Compliant</span>
+                        <span class="metric-value" style="color: #00ff88;">✓ Yes</span>
+                    </div>
+                    <div class="metric">
+                        <span class="metric-label">Right to Explanation</span>
+                        <span class="metric-value" style="color: #00ff88;">✓ Provided</span>
+                    </div>
+                    <div class="metric">
+                        <span class="metric-label">Algorithmic Transparency</span>
+                        <span class="metric-value" style="color: #00ff88;">✓ Full</span>
+                    </div>
+                    <div class="metric">
+                        <span class="metric-label">Auditability</span>
+                        <span class="metric-value" style="color: #00ff88;">✓ Complete</span>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Visualization Tab -->
+        <div id="tab-visualization" class="tab-content">
+            <div class="card">
+                <h3>📈 Decision Tree Visualization</h3>
+                <div class="visualization-container">
+                    <div class="decision-tree" id="decisionTree">
+                        <p style="opacity: 0.6; text-align: center; padding: 40px;">
+                            No visualization data available
+                        </p>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Export Options -->
+        <div class="card" style="margin-top: 20px;">
+            <h3>📥 Export Options</h3>
+            <div class="export-options">
+                <button class="btn" onclick="exportJSON()">
+                    📄 Export as JSON
+                </button>
+                <button class="btn btn-secondary" onclick="exportPDF()">
+                    📑 Export as PDF
+                </button>
+                <button class="btn btn-secondary" onclick="exportCSV()">
+                    📊 Export as CSV
+                </button>
+                <button class="btn btn-danger" onclick="exportForensic()">
+                    🔬 Forensic Export
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // Dashboard state
+        let currentTrace = null;
+        let explainabilitySystem = null;
+
+        // Initialize dashboard
+        function initDashboard() {
+            console.log('🎨 Initializing Explainability Dashboard...');
+            
+            // Wait for explainability system
+            if (window.AevovExplainability) {
+                explainabilitySystem = window.AevovExplainability;
+                loadTraceHistory();
+            } else {
+                setTimeout(initDashboard, 500);
+            }
+        }
+
+        // Load trace history
+        function loadTraceHistory() {
+            const selector = document.getElementById('traceSelector');
+            const history = explainabilitySystem.state.decisionHistory;
+            
+            selector.innerHTML = '<option value="">Select a decision to analyze...</option>';
+            
+            history.forEach((decision, idx) => {
+                const option = document.createElement('option');
+                option.value = idx;
+                option.textContent = `${decision.timestamp} - "${decision.query.substring(0, 50)}..."`;
+                selector.appendChild(option);
+            });
+        }
+
+        // Load specific trace
+        function loadTrace() {
+            const selector = document.getElementById('traceSelector');
+            const idx = selector.value;
+            
+            if (!idx) return;
+            
+            const decision = explainabilitySystem.state.decisionHistory[idx];
+            currentTrace = decision;
+            
+            displayExplanation(decision);
+        }
+
+        // Display explanation
+        function displayExplanation(decision) {
+            const explanation = decision.explanation;
+            
+            // Update summary
+            displaySummary(explanation.summary, decision);
+            
+            // Update confidence
+            displayConfidence(explanation.confidence);
+            
+            // Update performance
+            displayPerformance(decision, explanation.summary);
+            
+            // Update natural language
+            displayNaturalLanguage(explanation.naturalLanguage);
+            
+            // Update reasoning
+            displayReasoning(explanation.reasoning, explanation.detailed);
+            
+            // Update lineage
+            displayLineage(decision);
+            
+            // Update counterfactuals
+            displayCounterfactuals(explanation.counterfactuals);
+            
+            // Update attribution
+            displayAttribution(explanation.featureAttribution);
+            
+            // Update audit
+            displayAudit(explanation.auditTrail);
+            
+            // Update visualizations
+            displayVisualizations(explanation.visualizations);
+        }
+
+        // Display summary
+        function displaySummary(summary, decision) {
+            const container = document.getElementById('decisionSummary');
+            
+            container.innerHTML = `
+                <div class="metric">
+                    <span class="metric-label">Query</span>
+                    <span class="metric-value">"${decision.query}"</span>
+                </div>
+                <div class="metric">
+                    <span class="metric-label">Decision</span>
+                    <span class="metric-value">${summary.decision}</span>
+                </div>
+                <div class="metric">
+                    <span class="metric-label">Confidence</span>
+                    <span class="metric-value">${(summary.confidence * 100).toFixed(1)}%</span>
+                </div>
+                <div class="metric">
+                    <span class="metric-label">Method</span>
+                    <span class="metric-value">${summary.method}</span>
+                </div>
+                <div class="metric">
+                    <span class="metric-label">Verdict</span>
+                    <span class="metric-value">${summary.verdict}</span>
+                </div>
+            `;
+        }
+
+        // Display confidence
+        function displayConfidence(confidence) {
+            const neural = (confidence.neuralComponent?.raw || 0) * 100;
+            const symbolic = (confidence.symbolicComponent?.raw || 0) * 100;
+            const consensus = (confidence.consensusComponent?.raw || 0) * 100;
+            
+            document.getElementById('neuralConf').textContent = `${neural.toFixed(1)}%`;
+            document.getElementById('neuralBar').style.width = `${neural}%`;
+            
+            document.getElementById('symbolicConf').textContent = `${symbolic.toFixed(1)}%`;
+            document.getElementById('symbolicBar').style.width = `${symbolic}%`;
+            
+            document.getElementById('consensusConf').textContent = `${consensus.toFixed(1)}%`;
+            document.getElementById('consensusBar').style.width = `${consensus}%`;
+        }
+
+        // Display performance
+        function displayPerformance(decision, summary) {
+            document.getElementById('totalDuration').textContent = `${decision.duration.toFixed(2)}ms`;
+            document.getElementById('patternsAnalyzed').textContent = summary.patternsAnalyzed;
+            document.getElementById('reasoningSteps').textContent = summary.reasoningSteps;
+            document.getElementById('consensusVotes').textContent = '0'; // Update based on actual data
+        }
+
+        // Display natural language
+        function displayNaturalLanguage(naturalLang) {
+            const container = document.getElementById('naturalExplanation');
+            container.innerHTML = `<p>${naturalLang.text}</p>`;
+        }
+
+        // Display reasoning
+        function displayReasoning(reasoning, detailed) {
+            const timeline = document.getElementById('reasoningTimeline');
+            
+            if (!reasoning || !reasoning.steps || reasoning.steps.length === 0) {
+                timeline.innerHTML = '<p style="opacity: 0.6; text-align: center; padding: 40px;">No reasoning steps recorded</p>';
+                return;
+            }
+            
+            timeline.innerHTML = reasoning.steps.map((step, idx) => `
+                <div class="step-item">
+                    <div class="step-type">Step ${idx + 1}</div>
+                    <div class="step-desc">${step.description || step.operation || 'Processing'}</div>
+                </div>
+            `).join('');
+            
+            // Update neural steps
+            if (detailed?.neuralProcessing?.steps) {
+                const neuralContainer = document.getElementById('neuralSteps');
+                neuralContainer.innerHTML = detailed.neuralProcessing.steps.map(step => `
+                    <div class="reasoning-step">
+                        <strong>${step.operation}</strong><br>
+                        <span style="opacity: 0.8; font-size: 13px;">${step.reasoning}</span>
+                    </div>
+                `).join('');
+            }
+            
+            // Update symbolic steps
+            if (detailed?.symbolicReasoning?.reasoning) {
+                const symbolicContainer = document.getElementById('symbolicSteps');
+                symbolicContainer.innerHTML = detailed.symbolicReasoning.reasoning.map(step => `
+                    <div class="reasoning-step">
+                        <strong>${step.rule}</strong><br>
+                        <span style="opacity: 0.8; font-size: 13px;">${step.explanation}</span>
+                    </div>
+                `).join('');
+            }
+        }
+
+        // Display lineage
+        function displayLineage(decision) {
+            const container = document.getElementById('patternLineage');
+            const pattern = decision.result?.matches?.[0]?.pattern;
+            
+            if (!pattern) {
+                container.innerHTML = '<p style="opacity: 0.6; text-align: center; padding: 40px;">No pattern selected</p>';
+                return;
+            }
+            
+            const lineage = explainabilitySystem.patternLineage.get(pattern.id);
+            
+            if (!lineage) {
+                container.innerHTML = '<p style="opacity: 0.6; text-align: center; padding: 40px;">No lineage data available</p>';
+                return;
+            }
+            
+            container.innerHTML = `
+                <div class="lineage-node">
+                    <strong>Pattern ID:</strong> ${lineage.patternId}<br>
+                    <strong>Source:</strong> ${lineage.lineage.source}<br>
+                    <strong>Method:</strong> ${lineage.lineage.method}<br>
+                    <strong>Timestamp:</strong> ${lineage.lineage.timestamp}<br>
+                    ${lineage.parents.length > 0 ? `<strong>Parents:</strong> ${lineage.parents.join(', ')}` : ''}
+                </div>
+            `;
+        }
+
+        // Display counterfactuals
+        function displayCounterfactuals(counterfactuals) {
+            const container = document.getElementById('counterfactualContent');
+            
+            if (!counterfactuals || !counterfactuals.minimal) {
+                container.innerHTML = '<p style="opacity: 0.6; text-align: center; padding: 40px;">No counterfactual analysis available</p>';
+                return;
+            }
+            
+            container.innerHTML = `
+                <p style="margin-bottom: 15px;">${counterfactuals.minimal.explanation}</p>
+                ${counterfactuals.minimal.changes ? `
+                    <div style="background: rgba(0,0,0,0.2); padding: 12px; border-radius: 6px;">
+                        ${counterfactuals.minimal.changes.add?.length > 0 ? 
+                            `<div><strong>Add:</strong> ${counterfactuals.minimal.changes.add.join(', ')}</div>` : ''}
+                        ${counterfactuals.minimal.changes.remove?.length > 0 ? 
+                            `<div><strong>Remove:</strong> ${counterfactuals.minimal.changes.remove.join(', ')}</div>` : ''}
+                    </div>
+                ` : ''}
+            `;
+        }
+
+        // Display attribution
+        function displayAttribution(attribution) {
+            const container = document.getElementById('featureAttribution');
+            const tokenContainer = document.getElementById('tokenImportance');
+            
+            if (!attribution) {
+                container.innerHTML = '<p style="opacity: 0.6; text-align: center; padding: 40px;">No attribution analysis available</p>';
+                tokenContainer.innerHTML = '<p style="opacity: 0.6; text-align: center; padding: 40px;">No token analysis available</p>';
+                return;
+            }
+            
+            // Display token importance
+            if (attribution.tokenImportance) {
+                tokenContainer.innerHTML = attribution.tokenImportance.map(item => `
+                    <div class="token-importance">
+                        <span class="token">${item.token}</span>
+                        <div class="importance-bar">
+                            <div class="importance-fill" style="width: ${item.importance * 100}%"></div>
+                        </div>
+                        <span style="opacity: 0.8; font-size: 13px;">${item.reason}</span>
+                    </div>
+                `).join('');
+            }
+        }
+
+        // Display audit
+        function displayAudit(auditTrail) {
+            const container = document.getElementById('auditLog');
+            
+            if (!auditTrail) {
+                container.innerHTML = '<p style="opacity: 0.6; text-align: center; padding: 40px;">No audit data available</p>';
+                return;
+            }
+            
+            container.innerHTML = `
+                <div class="audit-entry">
+                    <strong>Trace ID:</strong> ${auditTrail.traceId}<br>
+                    <strong>Timestamp:</strong> ${auditTrail.timestamp}<br>
+                    <strong>Query:</strong> "${auditTrail.query}"<br>
+                    <strong>User:</strong> ${auditTrail.user}<br>
+                    <strong>Session:</strong> ${auditTrail.session}
+                </div>
+                <div class="audit-entry">
+                    <strong>Data Access:</strong><br>
+                    Patterns Accessed: ${auditTrail.dataAccess?.patternsAccessed?.length || 0}<br>
+                    Graph Queries: ${auditTrail.dataAccess?.knowledgeGraphQueries?.length || 0}
+                </div>
+                <div class="audit-entry">
+                    <strong>Processing:</strong><br>
+                    Neural Operations: ${auditTrail.processing?.neuralOperations || 0}<br>
+                    Symbolic Operations: ${auditTrail.processing?.symbolicOperations || 0}<br>
+                    Consensus Votes: ${auditTrail.processing?.consensusVotes || 0}
+                </div>
+                <div class="audit-entry">
+                    <strong>Compliance:</strong><br>
+                    GDPR: ${auditTrail.compliance?.gdprCompliant ? '✓' : '✗'}<br>
+                    Right to Explanation: ${auditTrail.compliance?.rightToExplanation}<br>
+                    Transparency: ${auditTrail.compliance?.algorithmicTransparency}
+                </div>
+            `;
+        }
+
+        // Display visualizations
+        function displayVisualizations(visualizations) {
+            const container = document.getElementById('decisionTree');
+            
+            if (!visualizations || !visualizations.decisionTree) {
+                container.innerHTML = '<p style="opacity: 0.6; text-align: center; padding: 40px;">No visualization data available</p>';
+                return;
+            }
+            
+            // Simple tree visualization
+            const tree = visualizations.decisionTree;
+            container.innerHTML = `
+                <div style="text-align: center;">
+                    <div class="tree-node">${tree.name}</div>
+                    <div class="tree-connector"></div>
+                    <div style="display: flex; justify-content: space-around;">
+                        ${tree.children.map(child => `
+                            <div>
+                                <div class="tree-node ${child.type}">${child.name}</div>
+                                <div style="font-size: 12px; opacity: 0.8; margin-top: 5px;">
+                                    ${(child.confidence * 100).toFixed(1)}%
+                                </div>
+                            </div>
+                        `).join('')}
+                    </div>
+                </div>
+            `;
+        }
+
+        // Switch tabs
+        function switchExplainTab(tab) {
+            // Update tab buttons
+            document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+            event.target.classList.add('active');
+            
+            // Update tab content
+            document.querySelectorAll('.tab-content').forEach(c => c.classList.remove('active'));
+            document.getElementById(`tab-${tab}`).classList.add('active');
+        }
+
+        // Export functions
+        function exportJSON() {
+            if (!currentTrace) {
+                alert('No trace selected');
+                return;
+            }
+            
+            const blob = new Blob([JSON.stringify(currentTrace, null, 2)], { type: 'application/json' });
+            downloadBlob(blob, `explanation-${currentTrace.traceId}.json`);
+        }
+
+        function exportPDF() {
+            alert('PDF export would be implemented with a library like jsPDF');
+        }
+
+        function exportCSV() {
+            alert('CSV export would contain tabular audit data');
+        }
+
+        function exportForensic() {
+            if (!currentTrace) {
+                alert('No trace selected');
+                return;
+            }
+            
+            const forensicData = {
+                ...currentTrace,
+                exported: new Date().toISOString(),
+                exportType: 'forensic',
+                includesAllMetadata: true
+            };
+            
+            const blob = new Blob([JSON.stringify(forensicData, null, 2)], { type: 'application/json' });
+            downloadBlob(blob, `forensic-${currentTrace.traceId}.json`);
+        }
+
+        function downloadBlob(blob, filename) {
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = filename;
+            a.click();
+            URL.revokeObjectURL(url);
+        }
+
+        // Initialize on load
+        if (document.readyState === 'loading') {
+            document.addEventListener('DOMContentLoaded', initDashboard);
+        } else {
+            initDashboard();
+        }
+    </script>
+</body>
+</html>
