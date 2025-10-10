@@ -1,0 +1,994 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <script async type="text/javascript" src="https://cdn.jsdelivr.net/npm/php-wasm/php-tags.jsdelivr.mjs"></script>
+  <script src="https://unpkg.com/zdog@1/dist/zdog.dist.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/2.1.3/TweenMax.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/particles.js/2.0.0/particles.min.js"></script>
+  <script src="https://aevov-genetic.s3.cubbit.eu/SuperNova%2Fmouth_orchestrator_worker.js"></script>
+  <script src="https://aevov-genetic.s3.cubbit.eu/SuperNova%2Fmouth_animation_worker.js"></script>
+  <script src="https://aevov-genetic.s3.cubbit.eu/SuperNova%2Fphp_worker.js"></script>
+  <script src="https://aevov-genetic.s3.cubbit.eu/SuperNova%2Fprocess_speech.php"></script>
+  
+  
+  
+  <style>
+    html, body {
+      height: 100%;
+      margin: 0;
+      background-color: transparent;
+    }
+    
+    .wrapper {
+      position: relative;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background-color: transparent;
+    }
+    
+    .character {
+      position: relative;
+      width: 26.66vh;
+      height: 33.33vh;
+      max-width: 100vw;
+      max-height: 125vw;
+      min-width: 1px;
+      min-height: 1px;
+      cursor: move;
+      background-color: transparent;
+    }
+    
+    .character__body {
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: 100%;
+      height: 100%;
+    }
+    
+    .filter--ghostly-glow {
+      filter: url(#ghostly-glow);
+    }
+    
+    .particles {
+      position: absolute;
+      top: 0;
+      left: 0;
+      height: 100%;
+      width: 100%;
+      pointer-events: none;
+      mask: radial-gradient(ellipse at center, #000 35%, transparent 55%);
+    }
+    
+    @media (min-width: 900px) { /* Original was 33.33vh * (4/5) * 3 */
+      .character {
+        width: 33.33vw;
+        height: 41.25vw;
+        max-width: 80vh;
+        max-height: 100vh;
+      }
+    }
+    
+    .speech-indicator {
+      position: absolute;
+      bottom: -20px;
+      left: 50%;
+      transform: translateX(-50%);
+      background-color: rgba(0, 0, 0, 0.7);
+      border-radius: 8px;
+      padding: 5px 10px;
+      font-size: 12px;
+      font-family: sans-serif;
+      display: none; /* Controlled by JS */
+      color: white;
+    }
+  </style>
+</head>
+<body>
+  <div class="wrapper">
+    <svg xmlns="http://www.w3.org/2000/svg" width="0" height="0">
+      <defs>
+        <filter id="ghostly-glow" primitiveUnits="objectBoundingBox">
+          <feGaussianBlur in="SourceGraphic" stdDeviation="0.075"></feGaussianBlur>
+          <feComposite in2="SourceGraphic" operator="arithmetic" k2="1" k3="0.5"></feComposite>
+        </filter>
+      </defs>
+    </svg>
+
+    <div id="supernova-character" class="character filter--ghostly-glow">
+      <canvas id="supernova-zdog" class="character__body" width="400" height="500"></canvas>
+      <div id="supernova-particles" class="particles"></div>
+      <div id="speech-indicator" class="speech-indicator"></div>
+    </div>
+  </div>
+
+  <div id="typebot-container" style="display: none;">
+    <iframe id="supernova-typebot-iframe" src="https://typebot.io/supernova-voice-bot"></iframe>
+  </div>
+
+  <script>
+    // Constants for speech
+    const SPEECH_TEXT = "Greetings, Creator! I am SuperNova, your ConvoBuilder companion. I can speak many words and express myself through animation. Feel free to interact with me!";
+    const SPEECH_SPEED = 5; // Speed for mouth animation (1-10)
+
+    let sceneSize = 400;
+    // Colors
+    let colorDark = "#081a08"; // Dark greenish-black for Forest Spirit
+    let colorLight = "#f2ffed"; // Pale lime for Forest Spirit
+    let colorGhostlyGlow = "hsl(150, 100%, 60%)"; // Vibrant green for Forest Spirit
+    let colorTears = "transparent";
+    
+    // Tail backface setting
+    let supernovaTailBackface = true;
+    
+    // Canvas element
+    let supernovaCanvas = document.querySelector("#supernova-zdog");
+    
+    // Character and animation variables
+    let turnHead;
+    let turnUpperBody;
+    let mouseTimeout;
+    let touchTimeout;
+    let characterWidth;
+    let characterHeight;
+    let isSpeaking = false;
+    let speechAnimation;
+    
+    // Initialize particles
+    particlesJS("supernova-particles", {
+      particles: {
+        number: {
+          value: 100,
+          density: {
+            enable: false,
+            value_area: 400
+          }
+        },
+        color: {
+          value: colorLight
+        },
+        opacity: {
+          value: 1,
+          random: true,
+          anim: {
+            enable: true,
+            speed: 0.24,
+            opacity_min: 0,
+            sync: false
+          }
+        },
+        size: {
+          value: 3,
+          random: true,
+          anim: {
+            enable: false,
+            speed: 40,
+            size_min: 0.1,
+            sync: false
+          }
+        },
+        line_linked: {
+          enable: false,
+          distance: 150,
+          color: "#ffffff",
+          opacity: 0.4,
+          width: 1
+        },
+        move: {
+          enable: true,
+          speed: 1.6,
+          direction: "none",
+          random: true,
+          straight: false,
+          attract: {
+            enable: false,
+            rotateX: 600,
+            rotateY: 1200
+          }
+        }
+      },
+      interactivity: {
+        detect_on: "canvas",
+        events: {
+          onhover: {
+            enable: true,
+            mode: "bubble"
+          },
+          resize: true
+        },
+        modes: {
+          bubble: {
+            distance: 100,
+            size: 3.5,
+            duration: 0.5,
+            opacity: 1.25,
+            speed: 1
+          },
+        }
+      },
+      retina_detect: true
+    });
+    
+    // Initialize SuperNova
+    let supernova = new Zdog.Illustration({
+      element: "#supernova-zdog",
+      resize: true,
+      dragRotate: true,
+      onResize: function(width, height) {
+        this.zoom = Math.min(width, height) / sceneSize;
+      },
+      onDragStart: function(e) {
+        if (mouseTimeout) {
+          clearTimeout(mouseTimeout);
+        }
+      },
+      onDragMove: function(e) {
+        bubbleParticles(pJSDom[0], e);
+      }
+    });
+    
+    // Head
+    let headAnchor = new Zdog.Anchor({
+      addTo: supernova,
+      translate: { y: -42 }
+    });
+    
+    let headGroup = new Zdog.Group({
+      addTo: headAnchor
+    });
+    
+    let head = new Zdog.Shape({
+      addTo: headGroup,
+      stroke: 228,
+      color: colorGhostlyGlow,
+      path: [{ x: -4.5 }, { x: 4.5 }]
+    });
+    
+    let headHighlight = new Zdog.Shape({
+      addTo: headGroup,
+      stroke: 216,
+      color: colorLight,
+      translate: { x: -4.5 }
+    });
+    
+    // Eyes
+    let eyeAnchor = new Zdog.Anchor({
+      addTo: headAnchor,
+      translate: { x: -66, y: -30, z: 84 },
+      rotate: { y: Zdog.TAU / 11 }
+    });
+    
+    let eyeGroup = new Zdog.Group({
+      addTo: eyeAnchor
+    });
+    
+    let eyeShadow = new Zdog.Shape({
+      addTo: eyeGroup,
+      fill: true,
+      stroke: 0,
+      color: colorGhostlyGlow,
+      scale: 1.15,
+      path: [
+        { x: 0, y: 0, z: 3 },
+        {
+          bezier: [
+            { x: 24, y: 0, z: 3 },
+            { x: 36, y: 21, z: 0 },
+            { x: 36, y: 36, z: 0 }
+          ]
+        },
+        {
+          bezier: [
+            { x: 36, y: 51, z: 0 },
+            { x: 24, y: 63, z: 3 },
+            { x: 0, y: 63, z: 3 }
+          ]
+        },
+        {
+          bezier: [
+            { x: -24, y: 63, z: 3 },
+            { x: -36, y: 51, z: 0 },
+            { x: -36, y: 36, z: 0 }
+          ]
+        },
+        {
+          bezier: [
+            { x: -36, y: 21, z: 0 },
+            { x: -24, y: 0, z: 3 },
+            { x: 0, y: 0, z: 3 }
+          ]
+        }
+      ]
+    });
+    
+    let eye = new Zdog.Shape({
+      addTo: eyeGroup,
+      fill: true,
+      stroke: 3,
+      color: colorDark,
+      translate: { y: 6 },
+      path: [
+        { x: 0, y: 0, z: 3 },
+        {
+          bezier: [
+            { x: 24, y: 0, z: 3 },
+            { x: 36, y: 21, z: 0 },
+            { x: 36, y: 36, z: 0 }
+          ]
+        },
+        {
+          bezier: [
+            { x: 36, y: 51, z: 0 },
+            { x: 24, y: 63, z: 3 },
+            { x: 0, y: 63, z: 3 }
+          ]
+        },
+        {
+          bezier: [
+            { x: -24, y: 63, z: 3 },
+            { x: -36, y: 51, z: 0 },
+            { x: -36, y: 36, z: 0 }
+          ]
+        },
+        {
+          bezier: [
+            { x: -36, y: 21, z: 0 },
+            { x: -24, y: 0, z: 3 },
+            { x: 0, y: 0, z: 3 }
+          ]
+        }
+      ]
+    });
+    
+    let eyeHighlight = eye.copy({
+      addTo: eye,
+      fill: true,
+      color: colorLight,
+      scale: 0.4,
+      translate: { x: -9, y: 9, z: 3 }
+    });
+    
+    let tearDrop = new Zdog.Shape({
+      addTo: eyeGroup,
+      fill: false,
+      stroke: 7,
+      color: colorTears,
+      translate: { y: 0 },
+      path: [
+        { x: -0, y: 0, z: 0 },
+        {
+          arc: [{ x: 0, y: 0, z: 0 }, { x: 0, y: 0, z: 6 }]
+        },
+        {
+          arc: [{ x: 0, y: 0, z: 6 }, { x: 0, y: 0, z: 0 }]
+        },
+        {
+          arc: [{ x: 0, y: 6, z: 6 }, { x: 0, y: 6, z: 6 }]
+        },
+        {
+          arc: [{ x: 0, y: 6, z: 6 }, { x: 0, y: 0, z: 0 }]
+        }
+      ]
+    });
+    
+    let eyeLeft = eyeAnchor.copyGraph({
+      translate: { x: 66, y: -30, z: 84 },
+      rotate: { y: Zdog.TAU / -11 }
+    });
+    
+    // Mouth
+    let mouthAnchor = new Zdog.Anchor({
+      addTo: headAnchor,
+      translate: { y: 20, z: 96 },
+      rotate: { x: Zdog.TAU / 45 }
+    });
+    
+    let mouthGroup = new Zdog.Group({
+      addTo: mouthAnchor
+    });
+    
+    let mouthShadow = new Zdog.Shape({
+      addTo: mouthGroup,
+      stroke: 3,
+      fill: true,
+      color: colorGhostlyGlow,
+      scale: 1.1,
+      translate: {y: -5},
+      path: [
+        { x: 0, y: 0 },
+        {
+          bezier: [
+            { x: 18, y: 0, z: 0 },
+            { x: 30, y: 21, z: -6 },
+            { x: 30, y: 30, z: -6 }
+          ]
+        },
+        {
+          bezier: [
+            { x: 30, y: 51, z: -6 },
+            { x: 24, y: 33, z: -3 },
+            { x: 0, y: 33, z: -3 }
+          ]
+        },
+        {
+          bezier: [
+            { x: -24, y: 33, z: -3 },
+            { x: -30, y: 51, z: -6 },
+            { x: -30, y: 30, z: -6 }
+          ]
+        },
+        {
+          bezier: [
+            { x: -30, y: 21, z: -6 },
+            { x: -18, y: 0, z: 0 },
+            { x: 0, y: 0, z: 0 }
+          ]
+        }
+      ]
+    });
+    
+    let mouth = new Zdog.Shape({
+      addTo: mouthGroup,
+      stroke: 0,
+      fill: true,
+      color: colorGhostlyGlow,
+      path: [
+        { x: 0, y: 0 },
+        {
+          bezier: [
+            { x: 18, y: 0, z: 0 },
+            { x: 30, y: 21, z: -6 },
+            { x: 30, y: 30, z: -6 }
+          ]
+        },
+        {
+          bezier: [
+            { x: 30, y: 51, z: -6 },
+            { x: 24, y: 33, z: -3 },
+            { x: 0, y: 33, z: -3 }
+          ]
+        },
+        {
+          bezier: [
+            { x: -24, y: 33, z: -3 },
+            { x: -30, y: 51, z: -6 },
+            { x: -30, y: 30, z: -6 }
+          ]
+        },
+        {
+          bezier: [
+            { x: -30, y: 21, z: -6 },
+            { x: -18, y: 0, z: 0 },
+            { x: 0, y: 0, z: 0 }
+          ]
+        }
+      ]
+    });
+    
+    let teeth = new Zdog.Shape({
+      addTo: mouthGroup,
+      stroke: 7,
+      fill: false,
+      color: colorLight,
+      translate: { y: 25, z: -6 },
+      path: [
+        { x: 0, y: 0, z: 0 },
+        {
+          bezier: [
+            { x: 24, y: 0, z: 0 },
+            { x: 24, y: 10, z: -7 },
+            { x: 24, y: 10, z: -7 }
+          ]
+        },
+        { x: 26, y: 13, z: -8 },
+        {
+          bezier: [
+            { x: 26, y: 13, z: -7 },
+            { x: 16, y: 5, z: 0 },
+            { x: 0, y: 5, z: 0 }
+          ]
+        },
+        {
+          bezier: [
+            { x: -16, y: 5, z: 0 },
+            { x: -26, y: 13, z: -7 },
+            { x: -26, y: 13, z: -8 }
+          ]
+        },
+        { x: -24, y: 10, z: -7 },
+        {
+          bezier: [
+            { x: -24, y: 10, z: -7 },
+            { x: -24, y: 0, z: 0 },
+            { x: 0, y: 0, z: 0 }
+          ]
+        }
+      ]
+    });
+    
+    // Body
+    let bodyAnchor = new Zdog.Anchor({
+      addTo: supernova,
+      translate: { y: 81 }
+    });
+    
+    let bodyGroup = new Zdog.Group({
+      addTo: bodyAnchor
+    });
+    
+    let bodyUpperGroup = new Zdog.Group({
+      addTo: bodyGroup
+    });
+    
+    let bodyUpper = new Zdog.Shape({
+      addTo: bodyUpperGroup,
+      stroke: 63,
+      fill: true,
+      color: colorGhostlyGlow,
+      translate: { y: 6 }
+    });
+    
+    let bodyUpperHighlight = bodyUpper.copy({
+      stroke: 57,
+      color: colorLight,
+      translate: { x: -3 }
+    });
+    
+    // Ghost tail
+    let supernovaTailAnchor = new Zdog.Anchor({
+      addTo: supernova,
+      translate: { z: -10 }
+    });
+    
+    let supernovaTailGroup = new Zdog.Group({
+      addTo: supernovaTailAnchor,
+    });
+    
+    let supernovaTail = new Zdog.Shape({
+      addTo: supernovaTailGroup,
+      color: colorGhostlyGlow,
+      stroke: 50,
+      translate: { x: -57, y: 35, z: -35 },
+      front: {x: -100, y: 54, z: 100},
+      backface: supernovaTailBackface,
+      path: [
+        { x: 1, y: -20, z: 54 },
+        {
+          bezier: [
+            { x: 1, y: 6, z: 54 },
+            { x: 24, y: 12, z: 77 },
+            { x: 54, y: 18, z: 77 }
+          ]
+        },
+        { x: 26, y: 13, z: -8 },
+        {
+          bezier: [
+            { x: 26, y: 13, z: -7 },
+            { x: 16, y: 5, z: 0 },
+            { x: 0, y: 5, z: 0 }
+          ]
+        },
+        {
+          bezier: [
+            { x: -16, y: 5, z: 0 },
+            { x: -26, y: 13, z: -7 },
+            { x: -26, y: 13, z: -8 }
+          ]
+        },
+        { x: -24, y: 10, z: -7 },
+        {
+          bezier: [
+            { x: -24, y: 10, z: -7 },
+            { x: -24, y: 0, z: 0 },
+            { x: 0, y: 0, z: 0 }
+          ]
+        }
+      ]
+    });
+    
+    let supernovaTail2 = supernovaTail.copy({
+      front: {x: 100, y: 54, z: 100},
+      path: [
+        { x: 54, y: 18, z: 77 },
+        {
+          bezier: [
+            { x: 77, y: 24, z: 77 },
+            { x: 96, y: 30, z: 58 },
+            { x: 96, y: 36, z: 35 }
+          ]
+        },
+      ],
+    });
+    
+    let supernovaTail3 = supernovaTail.copy({
+      front: {x: 100, y: 54, z: -100},
+      path: [
+        { x: 96, y: 36, z: 35 },
+        {
+          bezier: [
+            { x: 96, y: 42, z: 16 },
+            { x: 81, y: 48, z: 1 },
+            { x: 62, y: 54, z: 1 }
+          ]
+        },
+      ],
+    });
+    
+    let supernovaTail4 = supernovaTail.copy({
+      front: {x: -100, y: 54, z: -100},
+      path: [
+        { x: 62, y: 54, z: 1 },
+        {
+          bezier: [
+            { x: 47, y: 60, z: 1 },
+            { x: 35, y: 66, z: 13 },
+            { x: 35, y: 72, z: 28 }
+          ]
+        },
+      ],
+    });
+    
+    let supernovaTail5 = supernovaTail.copy({
+      path: [
+        { x: 35, y: 72, z: 28 },
+        {
+          bezier: [
+            { x: 35, y: 78, z: 40 },
+            { x: 45, y: 84, z: 50 },
+            { x: 57, y: 90, z: 50 }
+          ]
+        },
+      ],
+    });
+    
+    let supernovaTail6 = supernovaTail.copy({
+      front: {x: 100, y: 54, z: 100},
+      path: [
+        { x: 57, y: 90, z: 50 },
+         {
+          bezier: [
+            { x: 66, y: 96, z: 50 },
+            { x: 74, y: 102, z: 42 },
+            { x: 74, y: 108, z: 32 }
+          ]
+        },
+      ],
+    });
+    
+    // Helper functions
+    function random(min, max) {
+      return Math.random() * (max - min) + min;
+    }
+    
+    function resetPositions(character) {
+      TweenLite.to(character.children[0].rotate, 0.25, {
+        x: 0,
+        y: 0,
+        ease: Sine.easeOut
+      });
+      TweenLite.to(character.children[1].rotate, 0.25, {
+        x: 0,
+        y: 0,
+        ease: Sine.easeOut
+      });
+      TweenLite.to(character.rotate, 0.25, { x: 0, y: 0, ease: Sine.easeOut });
+    }
+    
+    function lookAround(character) {
+      let randomX = random(-3, 3) / Zdog.TAU;
+      let randomY = random(-5, 5) / Zdog.TAU;
+      let randomDuration = random(0.25, 1);
+      let randomDelay = random(0, 3);
+    
+      turnHead = TweenLite.to(character.children[0].rotate, randomDuration, {
+        x: randomX,
+        y: randomY,
+        delay: randomDelay,
+        ease: Sine.easeOut
+      });
+    
+      turnUpperBody = TweenLite.to(character.children[1].rotate, randomDuration, {
+        x: randomX / 6,
+        y: randomY / 2,
+        delay: randomDelay,
+        ease: Sine.easeOut,
+        onComplete: lookAround,
+        onCompleteParams: [character]
+      });
+    }
+    
+    function watchPlayer(canvas, character, x, y) {
+      let characterX = canvas.getBoundingClientRect().left + canvas.offsetWidth / 2;
+      let characterY = canvas.getBoundingClientRect().top + canvas.offsetHeight / 2;
+      let characterRotationX = -(x - characterX) / Zdog.TAU;
+      let characterRotationY = -(y - characterY) / Zdog.TAU;
+    
+      TweenMax.to(character.children[0].rotate, 0.1, {
+        x: characterRotationY / 150,
+        y: characterRotationX / 250
+      });
+    
+      TweenMax.to(character.children[1].rotate, 0.1, {
+        x: characterRotationY / 900,
+        y: characterRotationX / 500
+      });
+    }
+    
+    function blink(characterEyeRight, characterEyeLeft) {
+      let randomDelay = random(2, 10);
+    
+      TweenMax.to([characterEyeRight.translate, characterEyeLeft.translate], 0.07, {
+        y: 31.5,
+        repeat: 1,
+        yoyo: true,
+        delay: randomDelay
+      });
+    
+      TweenMax.to([characterEyeRight.scale, characterEyeLeft.scale], 0.07, {
+        y: 0,
+        repeat: 1,
+        yoyo: true,
+        delay: randomDelay,
+        onComplete: blink,
+        onCompleteParams: [characterEyeRight, characterEyeLeft]
+      });
+    }
+    
+    function bubbleParticles(particles, e) {
+      if (!particles || !particles.pJS) return;
+      
+      let canvas = particles.pJS.canvas.el;
+      let rect = canvas.getBoundingClientRect();
+      let posX = e.clientX - rect.left;
+      let posY = e.clientY - rect.top;
+      
+      particles.pJS.interactivity.mouse.pos_x = posX;
+      particles.pJS.interactivity.mouse.pos_y = posY;
+      particles.pJS.interactivity.status = "mousemove";
+    }
+    
+    // Speech animation function
+    let currentUtterance = null; // To keep track of the current speech utterance
+    
+    function speak(text, speed) {
+        if (isSpeaking) {
+            stopSpeaking();
+        }
+    
+        isSpeaking = true;
+        document.getElementById('speech-indicator').style.display = 'block';
+    
+        // Set up Web Speech API
+        if ('speechSynthesis' in window) {
+            currentUtterance = new SpeechSynthesisUtterance(text);
+            currentUtterance.rate = speed / 10; // Adjust rate based on speed (0.1 to 1.0)
+            currentUtterance.pitch = 1; // Default pitch
+            currentUtterance.volume = 1; // Full volume
+    
+            currentUtterance.onstart = function() {
+                // Mouth animation starts when speech begins
+                // Shorter duration and more varied movements for better "literal" feel
+                const duration = 0.08 + (Math.random() * 0.04); // 0.08s to 0.12s
+                speechAnimation = TweenMax.to(mouthGroup.scale, duration, {
+                    y: 1.0 + (Math.random() * 0.5), // Vertical scale (mouth open/close)
+                    x: 0.9 + (Math.random() * 0.2), // Horizontal scale (mouth width)
+                    repeat: -1,
+                    yoyo: true,
+                    ease: Sine.easeInOut
+                });
+            };
+    
+            currentUtterance.onend = function() {
+                // Mouth animation stops when speech ends
+                stopSpeaking();
+            };
+    
+            speechSynthesis.speak(currentUtterance);
+        } else {
+            console.warn("Web Speech API not supported in this browser.");
+            // Fallback to just mouth animation if TTS is not supported
+            const duration = 0.15 + (Math.random() * 0.05); // slightly longer fallback duration
+            speechAnimation = TweenMax.to(mouthGroup.scale, duration, {
+                y: 1.0 + (Math.random() * 0.5),
+                repeat: -1,
+                yoyo: true,
+                ease: Sine.easeInOut,
+                onRepeat: function() {
+                    const openAmount = 0.8 + (Math.random() * 0.7);
+                    TweenMax.to(mouthGroup.scale, duration, {
+                        y: openAmount,
+                        ease: Sine.easeInOut
+                    });
+                }
+            });
+        }
+    }
+    
+    function stopSpeaking() {
+        if (!isSpeaking) return;
+    
+        isSpeaking = false;
+        document.getElementById('speech-indicator').style.display = 'none';
+    
+        // Stop Web Speech API if it's currently speaking
+        if ('speechSynthesis' in window && speechSynthesis.speaking) {
+            speechSynthesis.cancel();
+        }
+    
+        if (speechAnimation) {
+            speechAnimation.kill();
+        }
+    
+        // Reset mouth to normal
+        TweenMax.to(mouthGroup.scale, 0.2, {
+            x: 1, y: 1, z: 1
+        });
+        TweenMax.to(mouthGroup.rotate, 0.2, {
+            z: 0
+        });
+        TweenMax.to(mouthGroup.translate, 0.2, {
+            y: 20 // Reset y-translation
+        });
+    }
+    
+    // Animation for floating
+    TweenMax.to(supernova.translate, 2, {
+        y: -20,
+        repeat: -1,
+        yoyo: true,
+        delay: 0,
+        ease: Sine.easeInOut,
+        yoyoEase: Sine.easeInOut
+    });
+    
+    // Animation for tail rotation
+    TweenMax.to(supernovaTailAnchor.rotate, 8, {
+        y: Zdog.TAU,
+        repeat: -1,
+        ease: Linear.easeNone
+    });
+    
+    // Start character animation
+    lookAround(supernova);
+    blink(
+        supernova.children[0].children[1].children[0],
+        supernova.children[0].children[2].children[0]
+    );
+    
+    // Eye highlight animation
+    TweenMax.to(
+        eyeHighlight.translate,
+        0.17,
+        {
+            x: eyeHighlight.translate.x - 0.7,
+            y: eyeHighlight.translate.y + 0.7,
+            repeat: -1,
+            yoyo: true,
+            ease: Sine.easeInOut,
+            yoyoEase: Sine.easeInOut
+        }
+    );
+    
+    // Resize function
+    function resizeCharacter() {
+        characterWidth = Math.min(window.innerHeight * 0.8, window.innerWidth * 0.8);
+        characterHeight = characterWidth * 1.25;
+    
+        supernova.setSize(characterWidth, characterHeight);
+        supernova.zoom = Math.min(characterWidth, characterHeight) / sceneSize;
+    
+        // Resize particles
+        if (pJSDom && pJSDom[0] && pJSDom[0].pJS) {
+            pJSDom[0].pJS.tmp.obj.size_value = characterWidth / 133;
+            pJSDom[0].pJS.tmp.obj.move_speed = characterWidth / 250;
+            pJSDom[0].pJS.tmp.obj.mode_bubble_distance = characterWidth / 4;
+            pJSDom[0].pJS.tmp.obj.mode_bubble_size = characterWidth / 114;
+            pJSDom[0].pJS.fn.particlesRefresh();
+        }
+    }
+    
+    // Event listeners
+    document.addEventListener("mousemove", function(e) {
+        if (turnHead) turnHead.kill();
+        if (turnUpperBody) turnUpperBody.kill();
+    
+        watchPlayer(supernovaCanvas, supernova, e.clientX, e.clientY);
+        bubbleParticles(pJSDom[0], e);
+    
+        if (mouseTimeout) {
+            clearTimeout(mouseTimeout);
+        }
+        mouseTimeout = setTimeout(function() {
+            resetPositions(supernova);
+            lookAround(supernova);
+        }, 2000);
+    });
+    
+    document.addEventListener("touchmove", function(e) {
+        if (turnHead) turnHead.kill();
+        if (turnUpperBody) turnUpperBody.kill();
+    
+        let touch = e.changedTouches[0];
+        watchPlayer(supernovaCanvas, supernova, touch.pageX, touch.pageY);
+    
+        if (touchTimeout) {
+            clearTimeout(touchTimeout);
+        }
+        touchTimeout = setTimeout(function() {
+            resetPositions(supernova);
+            lookAround(supernova);
+        }, 2000);
+    }); // Correctly close touchmove listener
+    
+    document.addEventListener("mouseleave", function() {
+        if (mouseTimeout) {
+            clearTimeout(mouseTimeout);
+        }
+        resetPositions(supernova);
+        lookAround(supernova);
+    
+        if (pJSDom && pJSDom[0] && pJSDom[0].pJS) {
+            pJSDom[0].pJS.interactivity.status = "mouseleave";
+        }
+    }); // Correctly close mouseleave listener
+    
+    // Get reference to the character and speech elements
+    const supernovaCharacter = document.getElementById('supernova-character');
+    const speechIndicator = document.getElementById('speech-indicator');
+    
+    // Add hover event listeners to the character
+    supernovaCharacter.addEventListener('mouseenter', function() {
+        // Display speech text
+        speechIndicator.textContent = SPEECH_TEXT;
+        speechIndicator.style.display = 'block';
+        // Start mouth animation and speech
+        window.SupernovaSpeech.start(SPEECH_TEXT, SPEECH_SPEED);
+    });
+    
+    supernovaCharacter.addEventListener('mouseleave', function() {
+        // Clear speech text and hide indicator
+        speechIndicator.textContent = "";
+        speechIndicator.style.display = 'none';
+        // Stop mouth animation and speech
+        window.SupernovaSpeech.stop();
+    });
+    
+    // Speech control function - can be called externally
+    window.SupernovaSpeech = {
+        start: function(text, speed = 5) { // Now accepts text and speed
+            speak(text, Math.min(Math.max(speed, 1), 10));
+        },
+        stop: stopSpeaking
+    };
+    
+    // Listen for messages from parent (Typebot or Cr8OS)
+    window.addEventListener('message', function(event) {
+        // Check if the message is from Typebot and contains speech data
+        // Ensure the message originates from the expected Typebot domain for security
+        // You would replace 'https://typebot.io' with the actual domain of your Typebot instance if different
+        if (event.origin === 'https://typebot.io' && event.data && event.data.type === 'speakText' && event.data.text) {
+            console.log('Received speakText message:', event.data.text);
+            window.SupernovaSpeech.start(event.data.text);
+            // Optionally, display the text in the speech indicator
+            speechIndicator.textContent = event.data.text;
+            speechIndicator.style.display = 'block';
+        }
+    }, false);
+    
+    // Animation loop
+    function animate() {
+        supernova.updateRenderGraph();
+        requestAnimationFrame(animate);
+    }
+    
+    // Initialize
+    resizeCharacter();
+    window.addEventListener('resize', resizeCharacter);
+    animate();
+  </script>
+</body>
+</html>
