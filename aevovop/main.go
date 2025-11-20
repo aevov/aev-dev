@@ -52,6 +52,7 @@ func registerCustomRoutes(app *pocketbase.PocketBase, e *core.ServeEvent) error 
 	consensusHandlers := handlers.NewConsensusHandlers(app)
 	networkHandlers := handlers.NewNetworkHandlers(app)
 	rewardsHandlers := handlers.NewRewardsHandlers(app)
+	analyticsHandlers := handlers.NewAnalyticsHandlers(app)
 
 	// API group for custom AevovOP endpoints
 	api := e.Router.Group("/api/aevovop")
@@ -115,18 +116,18 @@ func registerCustomRoutes(app *pocketbase.PocketBase, e *core.ServeEvent) error 
 	api.GET("/stakes/node/:nodeID", rewardsHandlers.GetStakes)
 	api.POST("/stakes/:id/slash", rewardsHandlers.SlashStake)
 
-	// Analytics endpoints (TODO: implement handlers)
-	api.GET("/analytics/metrics", notImplementedHandler)
-	api.GET("/analytics/dashboard", notImplementedHandler)
-	api.POST("/analytics/query", notImplementedHandler)
+	// Analytics endpoints
+	api.GET("/analytics/metrics", analyticsHandlers.GetMetrics)
+	api.GET("/analytics/dashboard", analyticsHandlers.GetDashboard)
+	api.POST("/analytics/query", analyticsHandlers.QueryMetrics)
+	api.GET("/analytics/nodes/:nodeID/metrics", analyticsHandlers.GetNodeMetrics)
+	api.GET("/analytics/nodes/:nodeID/performance", analyticsHandlers.GetNodePerformance)
+	api.GET("/analytics/trends", analyticsHandlers.GetSystemTrends)
+	api.GET("/analytics/top-performers", analyticsHandlers.GetTopPerformers)
+	api.POST("/analytics/compare", analyticsHandlers.GetComparison)
+	api.GET("/analytics/time-series", analyticsHandlers.GetTimeSeries)
+	api.POST("/analytics/record", analyticsHandlers.RecordMetric)
+	api.GET("/analytics/health", analyticsHandlers.GetHealth)
 
 	return nil
-}
-
-// notImplementedHandler returns a not implemented error
-func notImplementedHandler(c echo.Context) error {
-	return c.JSON(501, map[string]interface{}{
-		"error": "Not implemented yet",
-		"message": "This endpoint will be implemented in future releases",
-	})
 }
