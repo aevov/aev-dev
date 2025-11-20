@@ -51,6 +51,7 @@ func registerCustomRoutes(app *pocketbase.PocketBase, e *core.ServeEvent) error 
 	storageHandlers := handlers.NewStorageHandlers(app)
 	consensusHandlers := handlers.NewConsensusHandlers(app)
 	networkHandlers := handlers.NewNetworkHandlers(app)
+	rewardsHandlers := handlers.NewRewardsHandlers(app)
 
 	// API group for custom AevovOP endpoints
 	api := e.Router.Group("/api/aevovop")
@@ -92,10 +93,27 @@ func registerCustomRoutes(app *pocketbase.PocketBase, e *core.ServeEvent) error 
 	api.GET("/network/nodes", networkHandlers.ListNodes)
 	api.GET("/network/health", networkHandlers.GetNetworkHealth)
 
-	// Reward endpoints (TODO: implement handlers)
-	api.GET("/rewards/balance/:nodeID", notImplementedHandler)
-	api.GET("/rewards/history/:nodeID", notImplementedHandler)
-	api.POST("/rewards/claim", notImplementedHandler)
+	// Rewards endpoints
+	api.POST("/rewards/calculate", rewardsHandlers.CalculateReward)
+	api.POST("/rewards/distribute", rewardsHandlers.DistributeRewards)
+	api.POST("/rewards/distribute/auto", rewardsHandlers.AutoDistributeRewards)
+	api.GET("/rewards/history/:nodeID", rewardsHandlers.GetRewardHistory)
+
+	// Wallet endpoints
+	api.POST("/wallets/create", rewardsHandlers.CreateWallet)
+	api.GET("/wallets/:address/balance", rewardsHandlers.GetBalance)
+	api.POST("/wallets/transfer", rewardsHandlers.Transfer)
+	api.GET("/wallets/:address/transactions", rewardsHandlers.GetTransactionHistory)
+
+	// Transaction endpoints
+	api.GET("/transactions/:id", rewardsHandlers.GetTransaction)
+
+	// Staking endpoints
+	api.POST("/stakes/create", rewardsHandlers.CreateStake)
+	api.POST("/stakes/unstake", rewardsHandlers.Unstake)
+	api.GET("/stakes/:id", rewardsHandlers.GetStake)
+	api.GET("/stakes/node/:nodeID", rewardsHandlers.GetStakes)
+	api.POST("/stakes/:id/slash", rewardsHandlers.SlashStake)
 
 	// Analytics endpoints (TODO: implement handlers)
 	api.GET("/analytics/metrics", notImplementedHandler)
