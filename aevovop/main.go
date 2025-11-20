@@ -49,6 +49,8 @@ func registerCustomRoutes(app *pocketbase.PocketBase, e *core.ServeEvent) error 
 	patternHandlers := handlers.NewPatternHandlers(app)
 	inferenceHandlers := handlers.NewInferenceHandlers(app)
 	storageHandlers := handlers.NewStorageHandlers(app)
+	consensusHandlers := handlers.NewConsensusHandlers(app)
+	networkHandlers := handlers.NewNetworkHandlers(app)
 
 	// API group for custom AevovOP endpoints
 	api := e.Router.Group("/api/aevovop")
@@ -71,10 +73,10 @@ func registerCustomRoutes(app *pocketbase.PocketBase, e *core.ServeEvent) error 
 	api.GET("/models/:id/download", notImplementedHandler)
 	api.GET("/models/:id/metadata", notImplementedHandler)
 
-	// Consensus endpoints (TODO: implement handlers)
-	api.POST("/consensus/initiate", notImplementedHandler)
-	api.GET("/consensus/rounds/:id", notImplementedHandler)
-	api.POST("/consensus/vote", notImplementedHandler)
+	// Consensus endpoints
+	api.POST("/consensus/initiate", consensusHandlers.InitiateConsensus)
+	api.GET("/consensus/rounds/:id", consensusHandlers.GetConsensusRound)
+	api.POST("/consensus/vote", consensusHandlers.SubmitVote)
 
 	// Storage endpoints
 	api.POST("/storage/chunks/upload", storageHandlers.UploadChunk)
@@ -84,11 +86,11 @@ func registerCustomRoutes(app *pocketbase.PocketBase, e *core.ServeEvent) error 
 	api.GET("/storage/stats", storageHandlers.GetStorageStats)
 	api.GET("/storage/health", storageHandlers.HealthCheck)
 
-	// Network endpoints (TODO: implement handlers)
-	api.POST("/network/nodes/register", notImplementedHandler)
-	api.POST("/network/nodes/heartbeat", notImplementedHandler)
-	api.GET("/network/nodes", notImplementedHandler)
-	api.GET("/network/health", notImplementedHandler)
+	// Network endpoints
+	api.POST("/network/nodes/register", networkHandlers.RegisterNode)
+	api.POST("/network/nodes/heartbeat", networkHandlers.NodeHeartbeat)
+	api.GET("/network/nodes", networkHandlers.ListNodes)
+	api.GET("/network/health", networkHandlers.GetNetworkHealth)
 
 	// Reward endpoints (TODO: implement handlers)
 	api.GET("/rewards/balance/:nodeID", notImplementedHandler)
