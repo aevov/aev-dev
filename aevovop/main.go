@@ -48,6 +48,7 @@ func registerCustomRoutes(app *pocketbase.PocketBase, e *core.ServeEvent) error 
 	// Initialize handlers
 	patternHandlers := handlers.NewPatternHandlers(app)
 	inferenceHandlers := handlers.NewInferenceHandlers(app)
+	storageHandlers := handlers.NewStorageHandlers(app)
 
 	// API group for custom AevovOP endpoints
 	api := e.Router.Group("/api/aevovop")
@@ -75,11 +76,13 @@ func registerCustomRoutes(app *pocketbase.PocketBase, e *core.ServeEvent) error 
 	api.GET("/consensus/rounds/:id", notImplementedHandler)
 	api.POST("/consensus/vote", notImplementedHandler)
 
-	// Storage endpoints (TODO: implement handlers)
-	api.POST("/storage/chunks/upload", notImplementedHandler)
-	api.GET("/storage/chunks/:id/download", notImplementedHandler)
-	api.GET("/storage/chunks/:id/verify", notImplementedHandler)
-	api.POST("/storage/sync", notImplementedHandler)
+	// Storage endpoints
+	api.POST("/storage/chunks/upload", storageHandlers.UploadChunk)
+	api.GET("/storage/chunks/:id/download", storageHandlers.DownloadChunk)
+	api.GET("/storage/chunks/:id/verify", storageHandlers.VerifyChunk)
+	api.POST("/storage/sync", storageHandlers.SyncStorage)
+	api.GET("/storage/stats", storageHandlers.GetStorageStats)
+	api.GET("/storage/health", storageHandlers.HealthCheck)
 
 	// Network endpoints (TODO: implement handlers)
 	api.POST("/network/nodes/register", notImplementedHandler)
