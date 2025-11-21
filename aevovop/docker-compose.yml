@@ -1,0 +1,49 @@
+version: '3.8'
+
+services:
+  aevovop:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: aevovop
+    ports:
+      - "8090:8090"
+    volumes:
+      - aevovop_data:/app/pb_data
+      - ./pb_public:/app/pb_public:ro
+    environment:
+      - AEVOVOP_ENV=production
+      - TZ=UTC
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost:8090/api/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
+    networks:
+      - aevovop-network
+
+  # Optional: Nginx reverse proxy
+  nginx:
+    image: nginx:alpine
+    container_name: aevovop-nginx
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./ssl:/etc/nginx/ssl:ro
+    depends_on:
+      - aevovop
+    restart: unless-stopped
+    networks:
+      - aevovop-network
+
+volumes:
+  aevovop_data:
+    driver: local
+
+networks:
+  aevovop-network:
+    driver: bridge
