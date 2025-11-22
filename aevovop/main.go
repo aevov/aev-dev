@@ -53,6 +53,7 @@ func registerCustomRoutes(app *pocketbase.PocketBase, e *core.ServeEvent) error 
 	networkHandlers := handlers.NewNetworkHandlers(app)
 	rewardsHandlers := handlers.NewRewardsHandlers(app)
 	analyticsHandlers := handlers.NewAnalyticsHandlers(app)
+	modelHandlers := handlers.NewModelHandlers(app)
 
 	// API group for custom AevovOP endpoints
 	api := e.Router.Group("/api/aevovop")
@@ -69,11 +70,11 @@ func registerCustomRoutes(app *pocketbase.PocketBase, e *core.ServeEvent) error 
 	api.GET("/inference/sessions/:id", inferenceHandlers.GetSession)
 	api.GET("/inference/sessions/:id/reasoning", inferenceHandlers.GetReasoning)
 
-	// Model endpoints (TODO: implement handlers)
-	api.POST("/models/compile", notImplementedHandler)
-	api.POST("/models/evolve", notImplementedHandler)
-	api.GET("/models/:id/download", notImplementedHandler)
-	api.GET("/models/:id/metadata", notImplementedHandler)
+	// Model endpoints
+	api.POST("/models/compile", modelHandlers.Compile)
+	api.POST("/models/evolve", modelHandlers.Evolve)
+	api.GET("/models/:id/download", modelHandlers.Download)
+	api.GET("/models/:id/metadata", modelHandlers.GetMetadata)
 
 	// Consensus endpoints
 	api.POST("/consensus/initiate", consensusHandlers.InitiateConsensus)

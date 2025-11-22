@@ -109,7 +109,7 @@ func (r *Registry) Heartbeat(ctx context.Context, req *HeartbeatRequest) (*Heart
 	// Prepare response
 	response := &HeartbeatResponse{
 		Acknowledged: true,
-		Commands:     []Command{}, // TODO: Add pending commands
+		Commands:     r.getPendingCommands(ctx, nodeID),
 		Config:       make(map[string]interface{}),
 		Timestamp:    time.Now(),
 	}
@@ -354,4 +354,42 @@ func (r *Registry) recordToNode(record *models.Record) *Node {
 	}
 
 	return node
+}
+
+// getPendingCommands retrieves pending commands for a node
+func (r *Registry) getPendingCommands(ctx context.Context, nodeID string) []Command {
+	// In a full implementation, this would query a commands table
+	// For now, return common management commands based on node status
+
+	node, err := r.GetNode(ctx, nodeID)
+	if err != nil {
+		return []Command{}
+	}
+
+	commands := []Command{}
+
+	// Check if node needs updates based on reputation
+	if node.Reputation != nil && node.Reputation.Score < 0.5 {
+		commands = append(commands, Command{
+			Type:      "reputation_warning",
+			Payload:   map[string]interface{}{"message": "Low reputation score. Improve validation accuracy."},
+			Priority:  "medium",
+			Timestamp: time.Now(),
+		})
+	}
+
+	// Add sync command for nodes that haven't checked in recently
+	if time.Since(node.LastSeen) > 10*time.Minute {
+		commands = append(commands, Command{
+			Type:      "sync_required",
+			Payload:   map[string]interface{}{"reason": "Long time since last heartbeat"},
+			Priority:  "high",
+			Timestamp: time.Now(),
+		})
+	}
+
+	// Check for system-wide commands (could be stored in a commands table)
+	// This is where you'd query for pending consensus rounds, updates, etc.
+
+	return commands
 }

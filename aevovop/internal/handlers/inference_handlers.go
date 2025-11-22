@@ -1,6 +1,8 @@
 package handlers
 
 import (
+	"encoding/json"
+	"fmt"
 	"net/http"
 
 	"github.com/aevov/aevovop/internal/inference"
@@ -40,10 +42,92 @@ func (h *InferenceHandlers) Execute(c echo.Context) error {
 	return c.JSON(http.StatusOK, response)
 }
 
-// Stream handles streaming inference requests
+// Stream handles streaming inference requests using Server-Sent Events (SSE)
 func (h *InferenceHandlers) Stream(c echo.Context) error {
-	// TODO: Implement streaming using Server-Sent Events (SSE)
-	return apis.NewBadRequestError("Streaming not yet implemented", nil)
+	var req inference.InferenceRequest
+	if err := c.Bind(&req); err != nil {
+		return apis.NewBadRequestError("Invalid request", err)
+	}
+
+	if req.Query == "" {
+		return apis.NewBadRequestError("Query is required", nil)
+	}
+
+	// Set headers for SSE
+	c.Response().Header().Set("Content-Type", "text/event-stream")
+	c.Response().Header().Set("Cache-Control", "no-cache")
+	c.Response().Header().Set("Connection", "keep-alive")
+	c.Response().Header().Set("X-Accel-Buffering", "no")
+
+	// Get response writer and flusher
+	w := c.Response()
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		return apis.NewBadRequestError("Streaming not supported", nil)
+	}
+
+	// Execute inference with streaming
+	ctx := c.Request().Context()
+
+	// Send initial event
+	sendSSE(w, flusher, "status", map[string]interface{}{
+		"message": "Starting inference...",
+	})
+
+	// Execute inference
+	response, err := h.engine.Execute(ctx, &req)
+	if err != nil {
+		sendSSE(w, flusher, "error", map[string]interface{}{
+			"error": err.Error(),
+		})
+		return nil
+	}
+
+	// Stream reasoning steps
+	if response.ReasoningTrace != nil && len(response.ReasoningTrace.Steps) > 0 {
+		for i, step := range response.ReasoningTrace.Steps {
+			sendSSE(w, flusher, "reasoning", map[string]interface{}{
+				"step":        i + 1,
+				"total":       len(response.ReasoningTrace.Steps),
+				"description": step.Description,
+				"confidence":  step.Confidence,
+			})
+		}
+	}
+
+	// Stream the final response in chunks
+	responseText := response.Response
+	chunkSize := 50 // characters per chunk
+	for i := 0; i < len(responseText); i += chunkSize {
+		end := i + chunkSize
+		if end > len(responseText) {
+			end = len(responseText)
+		}
+		chunk := responseText[i:end]
+
+		sendSSE(w, flusher, "chunk", map[string]interface{}{
+			"text":     chunk,
+			"progress": float64(end) / float64(len(responseText)),
+		})
+	}
+
+	// Send completion event
+	sendSSE(w, flusher, "complete", map[string]interface{}{
+		"session_id":      response.SessionID,
+		"matched_patterns": response.MatchedPatterns,
+		"confidence":      response.Confidence,
+		"execution_time":  response.ExecutionTimeMs,
+	})
+
+	return nil
+}
+
+// sendSSE sends a Server-Sent Event
+func sendSSE(w http.ResponseWriter, flusher http.Flusher, event string, data interface{}) {
+	dataJSON, _ := json.Marshal(data)
+	fmt.Fprintf(w, "event: %s\n", event)
+	fmt.Fprintf(w, "data: %s\n\n", string(dataJSON))
+	flusher.Flush()
 }
 
 // GetSession retrieves an inference session by ID
