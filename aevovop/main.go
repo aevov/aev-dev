@@ -54,6 +54,7 @@ func registerCustomRoutes(app *pocketbase.PocketBase, e *core.ServeEvent) error 
 	rewardsHandlers := handlers.NewRewardsHandlers(app)
 	analyticsHandlers := handlers.NewAnalyticsHandlers(app)
 	modelHandlers := handlers.NewModelHandlers(app)
+	securityHandlers := handlers.NewSecurityHandlers(app)
 
 	// API group for custom AevovOP endpoints
 	api := e.Router.Group("/api/aevovop")
@@ -129,6 +130,20 @@ func registerCustomRoutes(app *pocketbase.PocketBase, e *core.ServeEvent) error 
 	api.GET("/analytics/time-series", analyticsHandlers.GetTimeSeries)
 	api.POST("/analytics/record", analyticsHandlers.RecordMetric)
 	api.GET("/analytics/health", analyticsHandlers.GetHealth)
+
+	// Security endpoints
+	api.POST("/security/scan", securityHandlers.ScanSystem)
+	api.GET("/security/scans/:id", securityHandlers.GetScanResult)
+	api.GET("/security/detections", securityHandlers.ListDetections)
+	api.GET("/security/detections/:id", securityHandlers.GetDetection)
+	api.POST("/security/detections/:id/resolve", securityHandlers.ResolveDetection)
+	api.GET("/security/metrics", securityHandlers.GetSecurityMetrics)
+	api.GET("/security/quarantine", securityHandlers.GetQuarantineItems)
+	api.POST("/security/quarantine/:id/restore", securityHandlers.RestoreQuarantineItem)
+	api.DELETE("/security/quarantine/:id", securityHandlers.DeleteQuarantineItem)
+	api.GET("/security/policy/:id", securityHandlers.GetSecurityPolicy)
+	api.POST("/security/policy", securityHandlers.UpdateSecurityPolicy)
+	api.POST("/security/scan/process/:pid", securityHandlers.ScanProcess)
 
 	return nil
 }
