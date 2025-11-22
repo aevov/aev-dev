@@ -3,6 +3,9 @@ package storage
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"io"
 	"sync"
@@ -190,22 +193,281 @@ func (o *Orchestrator) Download(ctx context.Context, req *DownloadRequest, provi
 
 // Sync synchronizes a chunk across providers
 func (o *Orchestrator) Sync(ctx context.Context, req *SyncRequest) (*SyncResponse, error) {
-	// TODO: Implement sync logic
+	startTime := time.Now()
+
+	// Get chunk information from database
+	chunkRecord, err := o.app.Dao().FindFirstRecordByFilter(
+		"storage_chunks",
+		"chunk_id = {:chunkID}",
+		map[string]interface{}{"chunkID": req.ChunkID},
+	)
+	if err != nil {
+		return nil, fmt.Errorf("chunk not found: %w", err)
+	}
+
+	// Parse locations
+	var locations []ChunkLocation
+	locationsData := chunkRecord.Get("locations")
+	if locationsData != nil {
+		locationsBytes, _ := locationsData.([]byte)
+		json.Unmarshal(locationsBytes, &locations)
+	}
+
+	if len(locations) == 0 {
+		return nil, fmt.Errorf("no existing locations for chunk %s", req.ChunkID)
+	}
+
+	// Download from first available location
+	var sourceData []byte
+	var sourceProvider Provider
+	for _, loc := range locations {
+		provider, err := o.GetProvider(loc.Provider)
+		if err != nil {
+			continue
+		}
+
+		downloadReq := &DownloadRequest{
+			Key: loc.Key,
+		}
+
+		resp, err := provider.Download(ctx, downloadReq)
+		if err != nil {
+			continue
+		}
+
+		// Read all data
+		data, err := io.ReadAll(resp.Data)
+		resp.Data.Close()
+		if err != nil {
+			continue
+		}
+
+		sourceData = data
+		sourceProvider = provider
+		break
+	}
+
+	if sourceData == nil {
+		return nil, fmt.Errorf("failed to download chunk from any location")
+	}
+
+	// Determine target providers
+	targetProviders := req.Providers
+	if len(targetProviders) == 0 {
+		targetProviders = o.getHealthyProviders(ctx)
+	}
+
+	// Track results
+	syncedTo := []string{}
+	failed := []string{}
+	totalSize := int64(len(sourceData))
+
+	// Upload to each target provider
+	for _, providerName := range targetProviders {
+		// Skip if already exists at this provider and not forcing
+		if !req.Force {
+			alreadyExists := false
+			for _, loc := range locations {
+				if loc.Provider == providerName {
+					alreadyExists = true
+					break
+				}
+			}
+			if alreadyExists {
+				syncedTo = append(syncedTo, providerName)
+				continue
+			}
+		}
+
+		provider, err := o.GetProvider(providerName)
+		if err != nil {
+			failed = append(failed, providerName)
+			continue
+		}
+
+		// Upload to provider
+		uploadReq := &UploadRequest{
+			Key:         fmt.Sprintf("chunks/%s", req.ChunkID),
+			Data:        bytes.NewReader(sourceData),
+			Size:        int64(len(sourceData)),
+			ContentType: "application/octet-stream",
+		}
+
+		_, err = provider.Upload(ctx, uploadReq)
+		if err != nil {
+			failed = append(failed, providerName)
+			continue
+		}
+
+		syncedTo = append(syncedTo, providerName)
+
+		// Add location to chunk record
+		newLocation := ChunkLocation{
+			Provider:   providerName,
+			Key:        uploadReq.Key,
+			Verified:   false,
+			VerifiedAt: time.Time{},
+		}
+		locations = append(locations, newLocation)
+	}
+
+	// Update chunk record with new locations
+	locationsJSON, _ := json.Marshal(locations)
+	chunkRecord.Set("locations", locationsJSON)
+	chunkRecord.Set("redundancy_count", len(locations))
+	o.app.Dao().SaveRecord(chunkRecord)
+
+	// Verify integrity if requested
+	integrityOK := true
+	if req.VerifyIntegrity {
+		expectedHash := chunkRecord.GetString("hash")
+		report, err := o.VerifyIntegrity(ctx, req.ChunkID, expectedHash)
+		if err != nil || !report.AllValid {
+			integrityOK = false
+		}
+	}
+
 	return &SyncResponse{
-		ChunkID:  req.ChunkID,
-		SyncedTo: []string{},
-		Failed:   []string{},
+		ChunkID:     req.ChunkID,
+		SyncedTo:    syncedTo,
+		Failed:      failed,
+		TotalSize:   totalSize,
+		Duration:    time.Since(startTime),
+		IntegrityOK: integrityOK,
 	}, nil
 }
 
 // VerifyIntegrity verifies the integrity of stored data
 func (o *Orchestrator) VerifyIntegrity(ctx context.Context, chunkID string, expectedHash string) (*IntegrityReport, error) {
-	// TODO: Implement integrity verification
+	// Get chunk information from database
+	chunkRecord, err := o.app.Dao().FindFirstRecordByFilter(
+		"storage_chunks",
+		"chunk_id = {:chunkID}",
+		map[string]interface{}{"chunkID": chunkID},
+	)
+	if err != nil {
+		return nil, fmt.Errorf("chunk not found: %w", err)
+	}
+
+	// Parse locations
+	var locations []ChunkLocation
+	locationsData := chunkRecord.Get("locations")
+	if locationsData != nil {
+		locationsBytes, _ := locationsData.([]byte)
+		json.Unmarshal(locationsBytes, &locations)
+	}
+
+	if len(locations) == 0 {
+		return &IntegrityReport{
+			ChunkID:        chunkID,
+			ExpectedHash:   expectedHash,
+			Locations:      []IntegrityLocation{},
+			AllValid:       false,
+			CorruptedCount: 0,
+			MissingCount:   0,
+			VerifiedAt:     time.Now(),
+		}, fmt.Errorf("no locations found for chunk")
+	}
+
+	// Verify each location
+	integrityLocations := []IntegrityLocation{}
+	validCount := 0
+	corruptedCount := 0
+	missingCount := 0
+
+	for _, loc := range locations {
+		provider, err := o.GetProvider(loc.Provider)
+		if err != nil {
+			missingCount++
+			integrityLocations = append(integrityLocations, IntegrityLocation{
+				Provider:   loc.Provider,
+				Key:        loc.Key,
+				ActualHash: "",
+				Valid:      false,
+				Error:      "provider not available: " + err.Error(),
+			})
+			continue
+		}
+
+		// Download and verify hash
+		downloadReq := &DownloadRequest{
+			Key: loc.Key,
+		}
+
+		resp, err := provider.Download(ctx, downloadReq)
+		if err != nil {
+			missingCount++
+			integrityLocations = append(integrityLocations, IntegrityLocation{
+				Provider:   loc.Provider,
+				Key:        loc.Key,
+				ActualHash: "",
+				Valid:      false,
+				Error:      "download failed: " + err.Error(),
+			})
+			continue
+		}
+
+		// Calculate hash
+		hasher := sha256.New()
+		_, err = io.Copy(hasher, resp.Data)
+		resp.Data.Close()
+		if err != nil {
+			missingCount++
+			integrityLocations = append(integrityLocations, IntegrityLocation{
+				Provider:   loc.Provider,
+				Key:        loc.Key,
+				ActualHash: "",
+				Valid:      false,
+				Error:      "hash calculation failed: " + err.Error(),
+			})
+			continue
+		}
+
+		actualHash := hex.EncodeToString(hasher.Sum(nil))
+		valid := actualHash == expectedHash
+
+		if valid {
+			validCount++
+		} else {
+			corruptedCount++
+		}
+
+		integrityLocations = append(integrityLocations, IntegrityLocation{
+			Provider:   loc.Provider,
+			Key:        loc.Key,
+			ActualHash: actualHash,
+			Valid:      valid,
+			Error:      "",
+		})
+
+		// Update location verification status
+		loc.Verified = valid
+		loc.VerifiedAt = time.Now()
+	}
+
+	// Update chunk record with verification status
+	locationsJSON, _ := json.Marshal(locations)
+	chunkRecord.Set("locations", locationsJSON)
+
+	// Update chunk status
+	if corruptedCount > 0 || missingCount == len(locations) {
+		chunkRecord.Set("status", "corrupted")
+	} else {
+		chunkRecord.Set("status", "verified")
+	}
+
+	o.app.Dao().SaveRecord(chunkRecord)
+
+	allValid := (validCount == len(locations))
+
 	return &IntegrityReport{
-		ChunkID:      chunkID,
-		ExpectedHash: expectedHash,
-		AllValid:     true,
-		VerifiedAt:   time.Now(),
+		ChunkID:        chunkID,
+		ExpectedHash:   expectedHash,
+		Locations:      integrityLocations,
+		AllValid:       allValid,
+		CorruptedCount: corruptedCount,
+		MissingCount:   missingCount,
+		VerifiedAt:     time.Now(),
 	}, nil
 }
 

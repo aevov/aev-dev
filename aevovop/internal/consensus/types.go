@@ -87,9 +87,10 @@ type InitiateRequest struct {
 	Subject     string                 `json:"subject"`
 	SubjectType string                 `json:"subject_type"`
 	SubjectData map[string]interface{} `json:"subject_data"`
-	Validators  []string               `json:"validators,omitempty"` // Optional specific validators
-	Threshold   float64                `json:"threshold,omitempty"`  // Default 0.66 (2/3)
-	Timeout     int                    `json:"timeout,omitempty"`    // Seconds, default 300
+	Validators  []string               `json:"validators,omitempty"`  // Optional specific validators
+	Threshold   float64                `json:"threshold,omitempty"`   // Default 0.66 (2/3)
+	Timeout     int                    `json:"timeout,omitempty"`     // Seconds, default 300
+	InitiatedBy string                 `json:"initiated_by,omitempty"` // User ID of initiator
 }
 
 // VoteRequest represents a request to submit a vote

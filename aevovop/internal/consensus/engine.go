@@ -73,6 +73,12 @@ func (e *Engine) Initiate(ctx context.Context, req *InitiateRequest) (*Consensus
 		return nil, fmt.Errorf("insufficient validators: need %d, got %d", e.config.MinValidators, len(validators))
 	}
 
+	// Get initiator from request or default to system
+	initiatedBy := req.InitiatedBy
+	if initiatedBy == "" {
+		initiatedBy = "system"
+	}
+
 	// Create consensus round
 	round := &ConsensusRound{
 		ID:          roundID,
@@ -81,7 +87,7 @@ func (e *Engine) Initiate(ctx context.Context, req *InitiateRequest) (*Consensus
 		SubjectType: req.SubjectType,
 		SubjectData: req.SubjectData,
 		Status:      RoundStatusActive,
-		InitiatedBy: "system", // TODO: Get from context
+		InitiatedBy: initiatedBy,
 		Validators:  validators,
 		Votes:       []*Vote{},
 		Threshold:   threshold,
