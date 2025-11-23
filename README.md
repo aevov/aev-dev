@@ -29,7 +29,7 @@ Aevov represents a complete reimagining of AI infrastructure with three core com
 
 ```
 aev-dev/
-├── aevovop/                              # Main Backend Platform
+├── aevovop/                              # Main Backend Platform (Go)
 │   ├── main.go                           # PocketBase entry point
 │   ├── internal/
 │   │   ├── analytics/                    # Query engine & analytics
@@ -46,7 +46,37 @@ aev-dev/
 │   ├── docker-compose.yml                # Full stack deployment
 │   └── Makefile                          # Build automation
 │
-├── aevip/                                # AevIP Protocol
+├── aevovop-js/                           # JavaScript SDK
+│   ├── src/                              # Source code
+│   │   ├── pattern/                      # Pattern engine
+│   │   ├── inference/                    # Inference engine
+│   │   └── index.js                      # Main client
+│   ├── examples/                         # Example code
+│   ├── package.json                      # NPM package
+│   └── README.md                         # JS SDK docs
+│
+├── aevovop-dart/                         # Dart SDK
+│   ├── lib/                              # Library code
+│   │   ├── src/                          # Source code
+│   │   │   ├── pattern/                  # Pattern engine
+│   │   │   └── inference/                # Inference engine
+│   │   ├── models/                       # Data models
+│   │   └── aevovop_dart.dart             # Main library
+│   ├── example/                          # Example code
+│   ├── pubspec.yaml                      # Dart package
+│   └── README.md                         # Dart SDK docs
+│
+├── aevovop-rust/                         # Rust SDK
+│   ├── src/                              # Source code
+│   │   ├── pattern/                      # Pattern engine
+│   │   ├── inference/                    # Inference engine
+│   │   ├── models.rs                     # Data models
+│   │   └── lib.rs                        # Main library
+│   ├── examples/                         # Example code
+│   ├── Cargo.toml                        # Rust package
+│   └── README.md                         # Rust SDK docs
+│
+├── aevip/                                # AevIP Protocol (Go)
 │   ├── aevip.go                          # Protocol core
 │   ├── server.go                         # Server implementation
 │   ├── client.go                         # Client implementation
@@ -69,6 +99,71 @@ aev-dev/
 ├── README_AEVIP.md                       # AevIP documentation
 └── AEVOVOP_IMPLEMENTATION_SUMMARY.md     # Implementation details
 ```
+
+---
+
+## 📚 SDK Support
+
+AevovOP provides official SDKs in multiple languages for seamless integration:
+
+| SDK | Language | Package Manager | Status |
+|-----|----------|----------------|--------|
+| [aevovop](./aevovop/) | Go | go get | ✅ Production |
+| [aevovop-js](./aevovop-js/) | JavaScript/Node.js | npm/yarn | ✅ Ready |
+| [aevovop-dart](./aevovop-dart/) | Dart/Flutter | pub | ✅ Ready |
+| [aevovop-rust](./aevovop-rust/) | Rust | cargo | ✅ Ready |
+
+### Quick SDK Examples
+
+**JavaScript**
+```javascript
+import AevovOPClient from 'aevovop-js';
+
+const client = new AevovOPClient('http://localhost:8090');
+const result = await client.executeInference({
+  model_id: 'default',
+  query: 'What is machine learning?'
+});
+console.log(result.response);
+```
+
+**Dart**
+```dart
+import 'package:aevovop_dart/aevovop_dart.dart';
+
+final client = AevovOPClient('http://localhost:8090');
+final result = await client.executeInference(
+  InferenceRequest(modelId: 'default', query: 'What is AI?')
+);
+print(result.response);
+```
+
+**Rust**
+```rust
+use aevovop_rust::*;
+
+let client = AevovOPClient::new("http://localhost:8090");
+let result = client.execute_inference(&InferenceRequest {
+    model_id: "default".to_string(),
+    query: "What is AI?".to_string(),
+    ..Default::default()
+}).await?;
+println!("{}", result.response);
+```
+
+**Go**
+```go
+import "github.com/Jesse-wakandaisland/aev-dev/aevovop/internal/inference"
+
+engine := inference.NewEngine(app)
+result, _ := engine.Execute(ctx, &inference.InferenceRequest{
+    ModelID: "default",
+    Query:   "What is AI?",
+})
+fmt.Println(result.Response)
+```
+
+See individual SDK directories for complete documentation and examples.
 
 ---
 

@@ -1,0 +1,27 @@
+[package]
+name = "aevovop-rust"
+version = "1.0.0"
+edition = "2021"
+authors = ["Aevov Team"]
+description = "Rust SDK for AevovOP - Decentralized AI Platform"
+repository = "https://github.com/Jesse-wakandaisland/aev-dev"
+license = "MIT"
+
+[dependencies]
+reqwest = { version = "0.11", features = ["json"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+tokio = { version = "1.0", features = ["full"] }
+sha2 = "0.10"
+hex = "0.4"
+chrono = { version = "0.4", features = ["serde"] }
+anyhow = "1.0"
+thiserror = "1.0"
+regex = "1.10"
+
+[dev-dependencies]
+tokio-test = "0.4"
+
+[[example]]
+name = "basic"
+path = "examples/basic.rs"
