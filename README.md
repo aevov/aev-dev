@@ -1,4 +1,6 @@
-# Aevov - Neural Web AI System
+# Aevov - Web 3 Extended - View main: https://github.com/aevov/Aevov-Web3 
+
+Extra: https://github.com/aevov/aevov-core
 
 **Aevov** is a comprehensive, decentralized AI infrastructure platform built entirely in Go. It combines distributed storage, neural pattern extraction, local inference, blockchain rewards, and resilient networking into a unified, production-ready system.
 
