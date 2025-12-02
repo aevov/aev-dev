@@ -601,7 +601,7 @@ func TestPatternExtraction(t *testing.T) {
 - [API Reference](API_REFERENCE.md) - Complete API documentation
 - [Storage System](STORAGE_SYSTEM.md) - Distributed storage details
 - [Consensus & Network](CONSENSUS_NETWORK.md) - Consensus protocol
-- [Rewards & Blockchain](REWARDS_BLOCKCHAIN.md) - AevCoin system
+- [Rewards & WaterChain](REWARDS_WATERCHAIN.md) - AevCoin system (WaterChain integration pending)
 - [Analytics System](ANALYTICS_SYSTEM.md) - Metrics and monitoring
 
 ### 2. Build Your Application

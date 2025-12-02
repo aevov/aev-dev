@@ -148,7 +148,7 @@ Built-in WebSocket support for live updates:
 | aev_models | Compiled AI models | Hundreds |
 | neurosymbolic_nodes | Not currently used | - |
 | consensus_validations | Consensus records | Thousands |
-| waterchain_transactions | Historical blockchain data | Not currently used |
+| waterchain_transactions | WaterChain transaction data | Pending integration |
 | storage_chunks | Storage metadata | Millions |
 | inference_sessions | Inference history | Millions |
 | flow_templates | Not currently used | - |
@@ -347,7 +347,7 @@ docker-compose down
 ### System Documentation
 - **[Storage System](STORAGE_SYSTEM.md)** - Distributed storage details
 - **[Consensus & Network](CONSENSUS_NETWORK.md)** - Consensus protocol & P2P networking
-- **[Rewards & Blockchain](REWARDS_BLOCKCHAIN.md)** - AevCoin cryptocurrency system
+- **[Rewards & WaterChain](REWARDS_WATERCHAIN.md)** - AevCoin cryptocurrency system (WaterChain integration pending)
 - **[Analytics System](ANALYTICS_SYSTEM.md)** - Metrics and monitoring
 
 ### Implementation Summary
@@ -452,14 +452,14 @@ air
 
 **Deliverables**: 10 files, ~2,186 lines, 7 endpoints
 
-#### Phase 4: Rewards & Blockchain ✅
+#### Phase 4: Rewards & WaterChain ✅
 - [x] AevCoin cryptocurrency
 - [x] Multi-factor reward calculation
 - [x] Wallet management
 - [x] Transaction system with fees
 - [x] Staking with bonuses/slashing
 - [x] Automated distribution
-- [x] Documentation
+- [x] Documentation (WaterChain integration pending)
 
 **Deliverables**: 10 files, ~3,532 lines, 14 endpoints
 
@@ -495,7 +495,7 @@ air
 
 1. **AI Pattern Repository**: Store and manage extracted AI patterns
 2. **Decentralized AI Network**: Build distributed AI inference network
-3. **Blockchain Rewards**: Incentivize network participation with cryptocurrency
+3. **WaterChain Rewards**: Incentivize network participation with cryptocurrency (WaterChain integration pending)
 4. **Data Storage Solution**: Multi-cloud storage with encryption
 5. **Consensus Platform**: Distributed validation for any use case
 6. **Analytics Platform**: Real-time monitoring and metrics
@@ -546,7 +546,7 @@ MIT License - See [LICENSE](LICENSE) file for details.
 - [Deployment Guide](DEPLOYMENT.md)
 - [Storage Documentation](STORAGE_SYSTEM.md)
 - [Consensus Documentation](CONSENSUS_NETWORK.md)
-- [Rewards Documentation](REWARDS_BLOCKCHAIN.md)
+- [Rewards Documentation](REWARDS_WATERCHAIN.md)
 - [Analytics Documentation](ANALYTICS_SYSTEM.md)
 
 ---
