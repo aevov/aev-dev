@@ -1,0 +1,28 @@
+{
+  "name": "aevovop-js",
+  "version": "1.0.0",
+  "description": "JavaScript SDK for AevovOP - Decentralized AI Platform",
+  "main": "src/index.js",
+  "type": "module",
+  "scripts": {
+    "test": "node --test tests/**/*.test.js",
+    "example": "node examples/basic.js"
+  },
+  "keywords": [
+    "aevov",
+    "ai",
+    "decentralized",
+    "pocketbase",
+    "pattern-extraction",
+    "inference"
+  ],
+  "author": "Aevov Team",
+  "license": "MIT",
+  "dependencies": {
+    "pocketbase": "^0.21.0"
+  },
+  "devDependencies": {},
+  "engines": {
+    "node": ">=18.0.0"
+  }
+}

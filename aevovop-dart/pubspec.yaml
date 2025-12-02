@@ -1,0 +1,15 @@
+name: aevovop_dart
+description: Dart SDK for AevovOP - Decentralized AI Platform
+version: 1.0.0
+homepage: https://github.com/Jesse-wakandaisland/aev-dev
+
+environment:
+  sdk: '>=3.0.0 <4.0.0'
+
+dependencies:
+  pocketbase: ^0.18.0
+  http: ^1.1.0
+
+dev_dependencies:
+  lints: ^3.0.0
+  test: ^1.24.0
