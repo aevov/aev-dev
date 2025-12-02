@@ -421,12 +421,8 @@ AevIP is part of the Aevov project. To contribute:
 
 ## License
 
-MIT License - See LICENSE file for details
+AGPL License - See LICENSE file for details
 
-## Credits
-
-- Inspired by [Cubiclesoft's ResIP](https://github.com/cubiclesoft/resilient-ip-php)
-- Built for the Aevov Neural Web AI System
 - Developed with ❤️ for resilient, secure communication
 
 ## Support
@@ -437,4 +433,4 @@ For questions or issues:
 
 ---
 
-**AevIP** - Resilient Internet Protocol for the Neural Web
+**AevIP** - Adaptive Internet Protocol for the Neural Web
