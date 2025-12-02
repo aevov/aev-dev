@@ -1,6 +1,8 @@
-# AevovOP Rewards & Blockchain System Documentation
+# AevovOP Rewards & WaterChain System Documentation
 
-## Phase 4: Rewards & Blockchain - Complete Implementation
+## Phase 4: Rewards & WaterChain - Complete Implementation
+
+**Note**: WaterChain integration is pending. Current implementation provides the reward infrastructure that will be integrated with WaterChain.
 
 **Status**: ✅ Fully Implemented
 **Version**: 2.0.0
@@ -10,7 +12,7 @@
 
 ## 📊 Overview
 
-The AevovOP Rewards & Blockchain System provides a comprehensive cryptocurrency-based reward mechanism for incentivizing network participants. AevCoin (AEV) is the native cryptocurrency used to reward nodes for validation, storage, inference, and other contributions.
+The AevovOP Rewards & WaterChain System provides a comprehensive cryptocurrency-based reward mechanism for incentivizing network participants. AevCoin (AEV) is the native cryptocurrency used to reward nodes for validation, storage, inference, and other contributions. Full WaterChain integration is pending.
 
 ### Key Features
 
@@ -28,7 +30,7 @@ The AevovOP Rewards & Blockchain System provides a comprehensive cryptocurrency-
 
 ```
 ┌────────────────────────────────────────────────────────────┐
-│             Rewards & Blockchain Layer                     │
+│             Rewards & WaterChain Layer                     │
 │                                                            │
 │  ┌──────────────────────────────────────────────────┐     │
 │  │           Reward Calculator                      │     │
@@ -865,9 +867,9 @@ Phase 5 will add:
 - **Frontend UI**: React-based dashboard for rewards and wallets
 - **Mobile Wallet**: Native mobile app for AevCoin management
 - **DEX Integration**: Decentralized exchange for AEV trading
-- **Cross-Chain Bridge**: Bridge AevCoin to other blockchains
+- **WaterChain Integration**: Full integration with WaterChain distributed ledger
 - **Smart Contracts**: Advanced programmable rewards
 
 ---
 
-**Built with ❤️ for AevovOP Rewards & Blockchain System**
+**Built with ❤️ for AevovOP Rewards & WaterChain System**

@@ -1207,5 +1207,5 @@ Configure webhooks for event notifications:
 **For detailed documentation on specific systems, see:**
 - [Storage System](STORAGE_SYSTEM.md)
 - [Consensus & Network](CONSENSUS_NETWORK.md)
-- [Rewards & Blockchain](REWARDS_BLOCKCHAIN.md)
+- [Rewards & WaterChain](REWARDS_WATERCHAIN.md)
 - [Analytics System](ANALYTICS_SYSTEM.md)
