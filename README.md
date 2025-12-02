@@ -777,7 +777,7 @@ git push origin feature/your-feature-name
 
 ## 📜 License
 
-MIT License - See [LICENSE](./LICENSE) file for details.
+AGPL License - See [LICENSE](./LICENSE) file for details.
 
 ---
 
@@ -794,7 +794,7 @@ MIT License - See [LICENSE](./LICENSE) file for details.
 
 - **Issues**: [GitHub Issues](https://github.com/Jesse-wakandaisland/aev-dev/issues)
 - **Discussions**: [GitHub Discussions](https://github.com/Jesse-wakandaisland/aev-dev/discussions)
-- **Email**: support@aevov.dev (if available)
+- **Email**: hello@aevov.ai (if available)
 
 ---
 
