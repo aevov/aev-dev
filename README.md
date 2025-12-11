@@ -2,7 +2,7 @@
 
 Extra: https://github.com/aevov/aevov-core
 
-**Aevov** is a comprehensive, decentralized AI infrastructure platform built entirely in Go. It combines distributed storage, neural pattern extraction, local inference, blockchain rewards, and resilient networking into a unified, production-ready system.
+**Aevov** is a comprehensive, decentralized AI infrastructure platform built entirely in Go. It combines distributed storage, neural pattern extraction, local inference, Waterchain rewards, and resilient networking into a unified, production-ready system.
 
 ---
 
@@ -21,7 +21,7 @@ Aevov represents a complete reimagining of AI infrastructure with three core com
 - 🌐 **Decentralized Storage** - Multi-cloud and IPFS integration
 - ⚡ **Local Inference** - Privacy-first AI processing
 - 🎯 **Consensus Protocol** - Byzantine fault-tolerant validation
-- 💎 **Blockchain Rewards** - AevCoin integration for contributors
+- 💎 **Waterchain Rewards** - AevCoin integration for contributors
 - 🚀 **High Performance** - Go-powered, compiled efficiency
 - 📦 **Single Binary Deployment** - Easy containerized or standalone deployment
 
@@ -505,7 +505,7 @@ const upload = await fetch('/api/aevovop/storage/upload', {
 const download = await fetch(`/api/aevovop/storage/download/${upload.file_id}`);
 ```
 
-### 3. Blockchain Rewards
+### 3. Waterchain Rewards
 
 ```javascript
 // Calculate rewards for contribution
@@ -644,7 +644,7 @@ make test-integration
 
 - **JWT Tokens**: Bearer authentication
 - **API Keys**: Service-to-service auth
-- **Wallet Signatures**: Blockchain-based auth
+- **Wallet Signatures**: Waterchain-based auth validated by Waterchain protocol (pending updates)
 
 ### Monitoring
 
@@ -749,7 +749,7 @@ git push origin feature/your-feature-name
 - [ ] Reputation system
 - [ ] Fraud detection
 
-### Phase 4: Rewards & Blockchain 🔜 (Planned)
+### Phase 4: Rewards & Waterchain 🔜 (Planned)
 
 - [x] Reward calculation
 - [x] Transaction management
@@ -807,7 +807,7 @@ Aevov aims to democratize AI infrastructure by providing:
 - **Decentralized** - No single point of failure
 - **Privacy-First** - Local inference, encrypted storage
 - **Open Source** - Transparent and auditable
-- **Incentivized** - Blockchain rewards for contributors
+- **Incentivized** - Waterchain rewards for contributors
 - **Scalable** - From single node to global network
 - **Accessible** - Easy integration for developers
 
