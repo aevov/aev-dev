@@ -6,6 +6,9 @@ Extra: https://github.com/aevov/aevov-core
 
 ---
 
+This Wave 3 system is further extended by : https://github.com/aevov/Worlds-Only-Geometric-Reasoning-Protocol The world's only Geometric architecture
+
+
 ## 🌟 Overview
 
 Aevov represents a complete reimagining of AI infrastructure with three core components:
