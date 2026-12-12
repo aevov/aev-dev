@@ -780,6 +780,17 @@ git push origin feature/your-feature-name
 
 ---
 
+## Position Layer
+
+The platform above implements pattern synchronisation and mesh routing, mechanisms that name a position stated
+elsewhere. The position they rest on is published as seven papers in
+[aevov/philosophy-of-intelligence](https://github.com/aevov/philosophy-of-intelligence), whose attribution record names Ifá cosmology as the root, and
+the same papers are rendered as pages on
+[spaces/wpwakanda/philosophy-of-intelligence](https://huggingface.co/spaces/wpwakanda/philosophy-of-intelligence). [aevov/physics-of-intelligence](https://github.com/aevov/physics-of-intelligence) states the conditions that make such a mechanism a
+checkable claim, and the wave bands it is graded against are in
+[quantum-web-standards/WAVE-LADDER.md](https://github.com/aevov/quantum-web-standards/blob/main/WAVE-LADDER.md). This repository states an implementation and adds no premise to
+the position.
+
 ## 📜 License
 
 AGPL License - See [LICENSE](./LICENSE) file for details.
