@@ -791,6 +791,30 @@ checkable claim, and the wave bands it is graded against are in
 [quantum-web-standards/WAVE-LADDER.md](https://github.com/aevov/quantum-web-standards/blob/main/WAVE-LADDER.md). This repository states an implementation and adds no premise to
 the position.
 
+## Designated Record
+
+The reward lines above point at a credential whose definition, emission schedule and status against this tree are
+published in [aevov/aevcoin](https://github.com/aevov/aevcoin), designated 2026-12-12. Its
+[Status table](https://github.com/aevov/aevcoin#status) grades this repository claim by claim, and each of its
+evidence reads names a file and line in it; three of those reads are re-checked against this commit rather than
+taken on its word:
+
+- Balances are held as `float64` at
+  [`aevovop/internal/rewards/types.go:83-85`](https://github.com/aevov/aev-dev/blob/fcfb6aefe0681f51f6ddc1f00b151d1e40800dc1/aevovop/internal/rewards/types.go#L83-L85)
+  — `Balance`, `LockedBalance`, `StakedBalance` — while the designation fixes 6-decimal fixed-width integer
+  balances, so the field type is a divergence stated on the record and not a detail.
+- Validator selection is weighted by reputation at
+  [`aevovop/internal/consensus/engine.go:146-149`](https://github.com/aevov/aev-dev/blob/fcfb6aefe0681f51f6ddc1f00b151d1e40800dc1/aevovop/internal/consensus/engine.go#L146-L149),
+  which is the shape Proof-of-Coherence names; the record grades it implemented at prototype depth.
+- No signature scheme is present in the Go tree: a rooted search of this checkout for `ecdsa`, `schnorr`,
+  `secp256` and `btcec` across every `.go` file returns 0 matching lines at this commit, so a transaction is not
+  yet authorised by a signature other nodes verify. That is the row the record marks absent.
+
+What that record supplies is not duplicated here: the mint rule, the 21,000,000 cap and its halving schedule, the
+Odù address space, and the four superseded identities each against its own date. This repository remains the
+implementation, and whether a chain runs is graded there against reads like the three above rather than asserted on
+this page.
+
 ## 📜 License
 
 AGPL License - See [LICENSE](./LICENSE) file for details.
