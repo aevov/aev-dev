@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/aevov/aevovop/internal/rewards"
 	"github.com/pocketbase/pocketbase"
 	"github.com/pocketbase/pocketbase/models"
 )
@@ -518,12 +519,17 @@ func (c *Collector) getTotalRewardsForNode(ctx context.Context, nodeID string) (
 		return 0, err
 	}
 
-	total := 0.0
+	total := int64(0)
 	for _, record := range records {
-		total += record.GetFloat("amount")
+		v, err := rewards.RecordInt64(record, "amount")
+		if err != nil {
+			return 0, err
+		}
+		total += v
 	}
 
-	return total, nil
+	// Analytics aggregates are displayed in AEV; stored rows hold base units.
+	return float64(total) / float64(rewards.BaseUnitsPerAEV), nil
 }
 
 func (c *Collector) getTopNodes(ctx context.Context, limit int) ([]*NodeMetrics, error) {

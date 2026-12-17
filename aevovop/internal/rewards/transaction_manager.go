@@ -32,10 +32,10 @@ func NewTransactionManager(app *pocketbase.PocketBase, walletManager *WalletMana
 	}
 }
 
-// CreateTransaction creates a new transaction
-func (tm *TransactionManager) CreateTransaction(ctx context.Context, txType TransactionType, from, to string, amount float64, metadata map[string]interface{}) (*Transaction, error) {
+// CreateTransaction creates a new transaction with an amount in base units
+func (tm *TransactionManager) CreateTransaction(ctx context.Context, txType TransactionType, from, to string, amount int64, metadata map[string]interface{}) (*Transaction, error) {
 	if amount <= 0 {
-		return nil, fmt.Errorf("invalid transaction amount: %.2f", amount)
+		return nil, fmt.Errorf("invalid transaction amount: %s", ToAEVString(amount))
 	}
 
 	// Calculate fee
@@ -43,16 +43,16 @@ func (tm *TransactionManager) CreateTransaction(ctx context.Context, txType Tran
 
 	// Create transaction
 	tx := &Transaction{
-		ID:       tm.generateTransactionID(from, to, amount),
-		Type:     txType,
-		From:     from,
-		To:       to,
-		Amount:   amount,
-		Currency: "AEV",
-		Status:   TransactionStatusPending,
-		Hash:     "",
-		Fee:      fee,
-		Metadata: metadata,
+		ID:        tm.generateTransactionID(from, to, amount),
+		Type:      txType,
+		From:      from,
+		To:        to,
+		Amount:    amount,
+		Currency:  "AEV",
+		Status:    TransactionStatusPending,
+		Hash:      "",
+		Fee:       fee,
+		Metadata:  metadata,
 		CreatedAt: time.Now(),
 	}
 
@@ -141,8 +141,6 @@ func (tm *TransactionManager) GetTransactionsByWallet(ctx context.Context, addre
 
 // executeTransfer executes a transfer transaction
 func (tm *TransactionManager) executeTransfer(ctx context.Context, tx *Transaction) error {
-	totalAmount := tx.Amount + tx.Fee
-
 	// Transfer amount + fee from sender to receiver
 	if err := tm.walletManager.TransferBalance(ctx, tx.From, tx.To, tx.Amount); err != nil {
 		return err
@@ -200,14 +198,14 @@ func (tm *TransactionManager) executeBonus(ctx context.Context, tx *Transaction)
 	return tm.walletManager.UpdateBalance(ctx, tx.To, tx.Amount, false)
 }
 
-// calculateFee calculates transaction fee
-func (tm *TransactionManager) calculateFee(amount float64, txType TransactionType) float64 {
+// calculateFee calculates transaction fee in base units
+func (tm *TransactionManager) calculateFee(amount int64, txType TransactionType) int64 {
 	// No fee for rewards, penalties, or bonuses
 	if txType == TransactionTypeReward || txType == TransactionTypePenalty || txType == TransactionTypeBonus {
-		return 0.0
+		return 0
 	}
 
-	fee := amount * tm.config.TransferFeePercent
+	fee := ScaleRound(amount, tm.config.TransferFeePercent)
 	if fee < tm.config.MinimumTransferFee {
 		fee = tm.config.MinimumTransferFee
 	}
@@ -272,15 +270,15 @@ func (tm *TransactionManager) failTransaction(ctx context.Context, transactionID
 }
 
 // generateTransactionID generates a unique transaction ID
-func (tm *TransactionManager) generateTransactionID(from, to string, amount float64) string {
-	data := fmt.Sprintf("%s:%s:%.8f:%d", from, to, amount, time.Now().UnixNano())
+func (tm *TransactionManager) generateTransactionID(from, to string, amount int64) string {
+	data := fmt.Sprintf("%s:%s:%d:%d", from, to, amount, time.Now().UnixNano())
 	hash := sha256.Sum256([]byte(data))
 	return "tx_" + hex.EncodeToString(hash[:])[:16]
 }
 
 // generateTransactionHash generates a transaction hash
 func (tm *TransactionManager) generateTransactionHash(tx *Transaction) string {
-	data := fmt.Sprintf("%s:%s:%s:%s:%.8f:%d",
+	data := fmt.Sprintf("%s:%s:%s:%s:%d:%d",
 		tx.ID,
 		string(tx.Type),
 		tx.From,
@@ -299,12 +297,12 @@ func (tm *TransactionManager) recordToTransaction(record *models.Record) *Transa
 		Type:        TransactionType(record.GetString("type")),
 		From:        record.GetString("from"),
 		To:          record.GetString("to"),
-		Amount:      record.GetFloat("amount"),
+		Amount:      MustRecordInt64(record, "amount"),
 		Currency:    record.GetString("currency"),
 		Status:      TransactionStatus(record.GetString("status")),
 		Hash:        record.GetString("hash"),
-		BlockHeight: record.GetInt("block_height"),
-		Fee:         record.GetFloat("fee"),
+		BlockHeight: int64(record.GetInt("block_height")),
+		Fee:         MustRecordInt64(record, "fee"),
 		CreatedAt:   record.GetDateTime("created").Time(),
 		FailReason:  record.GetString("fail_reason"),
 	}

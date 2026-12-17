@@ -36,12 +36,12 @@ const (
 type Capability string
 
 const (
-	CapabilityValidation      Capability = "validation"
-	CapabilityStorage         Capability = "storage"
-	CapabilityInference       Capability = "inference"
+	CapabilityValidation        Capability = "validation"
+	CapabilityStorage           Capability = "storage"
+	CapabilityInference         Capability = "inference"
 	CapabilityPatternExtraction Capability = "pattern_extraction"
-	CapabilityModelTraining   Capability = "model_training"
-	CapabilityRelay           Capability = "relay"
+	CapabilityModelTraining     Capability = "model_training"
+	CapabilityRelay             Capability = "relay"
 )
 
 // NodeStatus represents the status of a node
@@ -57,15 +57,15 @@ const (
 
 // Reputation represents a node's reputation
 type Reputation struct {
-	Score              float64   `json:"score"`               // 0-100
-	Rank               int       `json:"rank"`                // Global rank
-	TotalValidations   int64     `json:"total_validations"`
-	SuccessfulValidations int64  `json:"successful_validations"`
-	FailedValidations  int64     `json:"failed_validations"`
-	TotalRewards       float64   `json:"total_rewards"`
-	Penalties          int       `json:"penalties"`
-	LastUpdated        time.Time `json:"last_updated"`
-	Trend              string    `json:"trend"` // increasing, stable, decreasing
+	Score                 float64   `json:"score"` // 0-100
+	Rank                  int       `json:"rank"`  // Global rank
+	TotalValidations      int64     `json:"total_validations"`
+	SuccessfulValidations int64     `json:"successful_validations"`
+	FailedValidations     int64     `json:"failed_validations"`
+	TotalRewards          float64   `json:"total_rewards"`
+	Penalties             int       `json:"penalties"`
+	LastUpdated           time.Time `json:"last_updated"`
+	Trend                 string    `json:"trend"` // increasing, stable, decreasing
 }
 
 // NodeStatistics represents node statistics
@@ -76,7 +76,7 @@ type NodeStatistics struct {
 	AverageLatency     int64     `json:"average_latency"` // milliseconds
 	Uptime             float64   `json:"uptime"`          // percentage
 	LastHeartbeat      time.Time `json:"last_heartbeat"`
-	BandwidthUsed      int64     `json:"bandwidth_used"` // bytes
+	BandwidthUsed      int64     `json:"bandwidth_used"`   // bytes
 	StorageProvided    int64     `json:"storage_provided"` // bytes
 }
 
@@ -118,9 +118,11 @@ type HeartbeatResponse struct {
 
 // Command represents a command from coordinator to node
 type Command struct {
-	Type    CommandType            `json:"type"`
-	Payload map[string]interface{} `json:"payload"`
-	Expires time.Time              `json:"expires"`
+	Type      CommandType            `json:"type"`
+	Payload   map[string]interface{} `json:"payload"`
+	Priority  string                 `json:"priority"`
+	Timestamp time.Time              `json:"timestamp"`
+	Expires   time.Time              `json:"expires"`
 }
 
 // CommandType represents command types
@@ -148,13 +150,13 @@ type Peer struct {
 
 // NetworkHealth represents overall network health
 type NetworkHealth struct {
-	TotalNodes      int       `json:"total_nodes"`
-	OnlineNodes     int       `json:"online_nodes"`
-	OfflineNodes    int       `json:"offline_nodes"`
-	SuspendedNodes  int       `json:"suspended_nodes"`
-	AverageReputation float64 `json:"average_reputation"`
-	NetworkUptime   float64   `json:"network_uptime"`
-	LastUpdated     time.Time `json:"last_updated"`
+	TotalNodes        int       `json:"total_nodes"`
+	OnlineNodes       int       `json:"online_nodes"`
+	OfflineNodes      int       `json:"offline_nodes"`
+	SuspendedNodes    int       `json:"suspended_nodes"`
+	AverageReputation float64   `json:"average_reputation"`
+	NetworkUptime     float64   `json:"network_uptime"`
+	LastUpdated       time.Time `json:"last_updated"`
 }
 
 // DHT represents Distributed Hash Table
@@ -174,10 +176,10 @@ type DHTEntry struct {
 
 // DHTQuery represents a DHT query
 type DHTQuery struct {
-	Key    string `json:"key"`
-	Type   string `json:"type"` // lookup, store, remove
-	Value  string `json:"value,omitempty"`
-	TTL    int    `json:"ttl,omitempty"`
+	Key   string `json:"key"`
+	Type  string `json:"type"` // lookup, store, remove
+	Value string `json:"value,omitempty"`
+	TTL   int    `json:"ttl,omitempty"`
 }
 
 // DHTResponse represents a DHT response

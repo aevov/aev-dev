@@ -219,7 +219,6 @@ func (o *Orchestrator) Sync(ctx context.Context, req *SyncRequest) (*SyncRespons
 
 	// Download from first available location
 	var sourceData []byte
-	var sourceProvider Provider
 	for _, loc := range locations {
 		provider, err := o.GetProvider(loc.Provider)
 		if err != nil {
@@ -243,7 +242,6 @@ func (o *Orchestrator) Sync(ctx context.Context, req *SyncRequest) (*SyncRespons
 		}
 
 		sourceData = data
-		sourceProvider = provider
 		break
 	}
 

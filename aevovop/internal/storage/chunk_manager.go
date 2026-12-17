@@ -20,9 +20,9 @@ import (
 
 // ChunkManager handles chunk operations
 type ChunkManager struct {
-	app            *pocketbase.PocketBase
-	encryptionKey  []byte
-	orchestrator   *Orchestrator
+	app           *pocketbase.PocketBase
+	encryptionKey []byte
+	orchestrator  *Orchestrator
 }
 
 // NewChunkManager creates a new chunk manager
@@ -329,7 +329,6 @@ func (cm *ChunkManager) storeChunkInfo(ctx context.Context, info *ChunkInfo) err
 
 	// Marshal locations
 	locationsJSON, _ := json.Marshal(info.Locations)
-	metadataJSON, _ := json.Marshal(info.Metadata)
 
 	record.Set("chunk_id", info.ID)
 	record.Set("chunk_type", info.Type)
@@ -366,13 +365,13 @@ func (cm *ChunkManager) getChunkInfo(ctx context.Context, chunkID string) (*Chun
 	info := &ChunkInfo{
 		ID:              record.GetString("chunk_id"),
 		Type:            record.GetString("chunk_type"),
-		Size:            record.GetInt("size_bytes"),
+		Size:            int64(record.GetInt("size_bytes")),
 		Hash:            record.GetString("content_hash"),
 		Compression:     record.GetString("compression"),
 		Encryption:      record.GetBool("encryption"),
 		Locations:       locations,
 		RedundancyCount: int(record.GetInt("redundancy_factor")),
-		AccessCount:     record.GetInt("access_count"),
+		AccessCount:     int64(record.GetInt("access_count")),
 		LastAccessed:    record.GetDateTime("last_accessed").Time(),
 		Status:          record.GetString("status"),
 		CreatedAt:       record.Created.Time(),

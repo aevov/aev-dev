@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/aevov/aevovop/internal/analytics"
@@ -154,7 +155,7 @@ func (h *AnalyticsHandlers) GetTopPerformers(c echo.Context) error {
 
 	limit := 10
 	if l := c.QueryParam("limit"); l != "" {
-		if parsedLimit, err := c.QueryParamInt("limit"); err == nil && parsedLimit > 0 {
+		if parsedLimit, err := strconv.Atoi(l); err == nil && parsedLimit > 0 {
 			limit = parsedLimit
 		}
 	}

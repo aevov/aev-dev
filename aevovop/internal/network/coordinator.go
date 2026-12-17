@@ -260,7 +260,7 @@ func (c *Coordinator) handlePeerMessages(nodeID string, conn *WebSocketConnectio
 		// Update peer stats
 		c.mu.Lock()
 		if peer, exists := c.peers[nodeID]; exists {
-			peer.MessagesReceived++
+			peer.MessagesRecv++
 			peer.LastContact = time.Now()
 		}
 		c.mu.Unlock()

@@ -42,7 +42,7 @@ func NewStakingManager(
 func (sm *StakingManager) CreateStake(ctx context.Context, req *StakeRequest) (*Stake, error) {
 	// Validate amount
 	if req.Amount < sm.config.MinimumStake {
-		return nil, fmt.Errorf("stake amount %.2f below minimum %.2f", req.Amount, sm.config.MinimumStake)
+		return nil, fmt.Errorf("stake amount %s below minimum %s", ToAEVString(req.Amount), ToAEVString(sm.config.MinimumStake))
 	}
 
 	// Validate lock period
@@ -65,7 +65,7 @@ func (sm *StakingManager) CreateStake(ctx context.Context, req *StakeRequest) (*
 	// Check sufficient balance
 	availableBalance := wallet.Balance - wallet.LockedBalance
 	if availableBalance < req.Amount {
-		return nil, fmt.Errorf("insufficient balance: have %.2f, need %.2f", availableBalance, req.Amount)
+		return nil, fmt.Errorf("insufficient balance: have %s, need %s", ToAEVString(availableBalance), ToAEVString(req.Amount))
 	}
 
 	// Create transaction
@@ -135,20 +135,20 @@ func (sm *StakingManager) Unstake(ctx context.Context, req *UnstakeRequest) (*Tr
 		return nil, fmt.Errorf("cannot unstake slashed stake")
 	}
 
-	// Calculate penalty for early unstaking
-	penalty := 0.0
+	// Calculate penalty for early unstaking, in base units
+	penalty := int64(0)
 	now := time.Now()
 	if now.Before(stake.LockedUntil) {
-		penalty = stake.Amount * sm.config.EarlyUnstakePenalty
+		penalty = ScaleRound(stake.Amount, sm.config.EarlyUnstakePenalty)
 	}
 
 	finalAmount := stake.Amount - penalty
 
 	// Create transaction
 	metadata := map[string]interface{}{
-		"stake_id":       stake.ID,
-		"penalty":        penalty,
-		"early_unstake":  now.Before(stake.LockedUntil),
+		"stake_id":      stake.ID,
+		"penalty":       penalty,
+		"early_unstake": now.Before(stake.LockedUntil),
 	}
 
 	tx, err := sm.transactionManager.CreateTransaction(
@@ -223,8 +223,8 @@ func (sm *StakingManager) SlashStake(ctx context.Context, stakeID string, slashP
 		return fmt.Errorf("cannot slash unstaked stake")
 	}
 
-	// Calculate slash amount
-	slashAmount := stake.Amount * slashPercent
+	// Calculate slash amount in base units
+	slashAmount := ScaleRound(stake.Amount, slashPercent)
 
 	// Update stake record
 	stake.Slashed = true
@@ -309,14 +309,14 @@ func (sm *StakingManager) GetNodeStakes(ctx context.Context, nodeID string, incl
 	return stakes, nil
 }
 
-// GetTotalStaked retrieves total staked amount for a node
-func (sm *StakingManager) GetTotalStaked(ctx context.Context, nodeID string) (float64, error) {
+// GetTotalStaked retrieves total staked amount for a node in base units
+func (sm *StakingManager) GetTotalStaked(ctx context.Context, nodeID string) (int64, error) {
 	stakes, err := sm.GetNodeStakes(ctx, nodeID, false)
 	if err != nil {
 		return 0, err
 	}
 
-	total := 0.0
+	total := int64(0)
 	for _, stake := range stakes {
 		if !stake.Slashed {
 			total += stake.Amount
@@ -379,12 +379,12 @@ func (sm *StakingManager) recordToStake(record *models.Record) *Stake {
 		ID:            record.GetString("stake_id"),
 		NodeID:        record.GetString("node_id"),
 		WalletAddress: record.GetString("wallet_address"),
-		Amount:        record.GetFloat("amount"),
+		Amount:        MustRecordInt64(record, "amount"),
 		Currency:      record.GetString("currency"),
 		LockedUntil:   record.GetDateTime("locked_until").Time(),
 		StartedAt:     record.GetDateTime("started_at").Time(),
 		Slashed:       record.GetBool("slashed"),
-		SlashAmount:   record.GetFloat("slash_amount"),
+		SlashAmount:   MustRecordInt64(record, "slash_amount"),
 		SlashReason:   record.GetString("slash_reason"),
 	}
 
@@ -398,8 +398,8 @@ func (sm *StakingManager) recordToStake(record *models.Record) *Stake {
 }
 
 // generateStakeID generates a unique stake ID
-func (sm *StakingManager) generateStakeID(nodeID string, amount float64) string {
-	data := fmt.Sprintf("%s:%.8f:%d", nodeID, amount, time.Now().UnixNano())
+func (sm *StakingManager) generateStakeID(nodeID string, amount int64) string {
+	data := fmt.Sprintf("%s:%d:%d", nodeID, amount, time.Now().UnixNano())
 	hash := sha256.Sum256([]byte(data))
 	return "stake_" + hex.EncodeToString(hash[:])[:16]
 }

@@ -44,15 +44,15 @@ func (r *Registry) Register(ctx context.Context, req *RegisterRequest) (*Node, e
 		Metadata:     req.Metadata,
 		Status:       NodeStatusOnline,
 		Reputation: &Reputation{
-			Score:              50.0, // Start at 50
-			Rank:               0,
-			TotalValidations:   0,
+			Score:                 50.0, // Start at 50
+			Rank:                  0,
+			TotalValidations:      0,
 			SuccessfulValidations: 0,
-			FailedValidations:  0,
-			TotalRewards:       0,
-			Penalties:          0,
-			LastUpdated:        time.Now(),
-			Trend:              "stable",
+			FailedValidations:     0,
+			TotalRewards:          0,
+			Penalties:             0,
+			LastUpdated:           time.Now(),
+			Trend:                 "stable",
 		},
 		Statistics: &NodeStatistics{
 			TotalRequests:      0,
@@ -109,7 +109,7 @@ func (r *Registry) Heartbeat(ctx context.Context, req *HeartbeatRequest) (*Heart
 	// Prepare response
 	response := &HeartbeatResponse{
 		Acknowledged: true,
-		Commands:     r.getPendingCommands(ctx, nodeID),
+		Commands:     r.getPendingCommands(ctx, req.NodeID),
 		Config:       make(map[string]interface{}),
 		Timestamp:    time.Now(),
 	}
@@ -340,11 +340,11 @@ func (r *Registry) recordToNode(record *models.Record) *Node {
 		Metadata:     metadata,
 		Status:       NodeStatus(record.GetString("status")),
 		Reputation: &Reputation{
-			Score:              record.GetFloat("reputation_score"),
-			TotalValidations:   record.GetInt("total_validations"),
-			SuccessfulValidations: record.GetInt("successful_validations"),
-			TotalRewards:       record.GetFloat("rewards_earned"),
-			LastUpdated:        time.Now(),
+			Score:                 record.GetFloat("reputation_score"),
+			TotalValidations:      int64(record.GetInt("total_validations")),
+			SuccessfulValidations: int64(record.GetInt("successful_validations")),
+			TotalRewards:          record.GetFloat("rewards_earned"),
+			LastUpdated:           time.Now(),
 		},
 		Statistics: &NodeStatistics{
 			LastHeartbeat: record.GetDateTime("last_heartbeat").Time(),

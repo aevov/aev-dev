@@ -353,8 +353,7 @@ func (e *Engine) storeRound(ctx context.Context, round *ConsensusRound) error {
 		record = models.NewRecord(collection)
 	}
 
-	// Marshal subject data and result
-	subjectDataJSON, _ := json.Marshal(round.SubjectData)
+	// validation_data stores the full round, including SubjectData
 	validationDataJSON, _ := json.Marshal(round)
 
 	record.Set("validation_id", round.ID)

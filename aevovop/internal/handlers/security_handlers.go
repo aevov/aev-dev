@@ -8,6 +8,7 @@ import (
 	"github.com/labstack/echo/v5"
 	"github.com/pocketbase/pocketbase"
 	"github.com/pocketbase/pocketbase/apis"
+	"github.com/pocketbase/pocketbase/models"
 )
 
 // SecurityHandlers contains all security-related HTTP handlers
@@ -257,7 +258,7 @@ func (h *SecurityHandlers) UpdateSecurityPolicy(c echo.Context) error {
 
 	if err != nil {
 		// Create new
-		record = h.app.Dao().NewRecord(collection)
+		record = models.NewRecord(collection)
 	}
 
 	// Update fields

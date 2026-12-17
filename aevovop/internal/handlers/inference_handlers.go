@@ -61,23 +61,19 @@ func (h *InferenceHandlers) Stream(c echo.Context) error {
 
 	// Get response writer and flusher
 	w := c.Response()
-	flusher, ok := w.(http.Flusher)
-	if !ok {
-		return apis.NewBadRequestError("Streaming not supported", nil)
-	}
 
 	// Execute inference with streaming
 	ctx := c.Request().Context()
 
 	// Send initial event
-	sendSSE(w, flusher, "status", map[string]interface{}{
+	sendSSE(w, "status", map[string]interface{}{
 		"message": "Starting inference...",
 	})
 
 	// Execute inference
 	response, err := h.engine.Execute(ctx, &req)
 	if err != nil {
-		sendSSE(w, flusher, "error", map[string]interface{}{
+		sendSSE(w, "error", map[string]interface{}{
 			"error": err.Error(),
 		})
 		return nil
@@ -86,7 +82,7 @@ func (h *InferenceHandlers) Stream(c echo.Context) error {
 	// Stream reasoning steps
 	if response.ReasoningTrace != nil && len(response.ReasoningTrace.Steps) > 0 {
 		for i, step := range response.ReasoningTrace.Steps {
-			sendSSE(w, flusher, "reasoning", map[string]interface{}{
+			sendSSE(w, "reasoning", map[string]interface{}{
 				"step":        i + 1,
 				"total":       len(response.ReasoningTrace.Steps),
 				"description": step.Description,
@@ -105,29 +101,29 @@ func (h *InferenceHandlers) Stream(c echo.Context) error {
 		}
 		chunk := responseText[i:end]
 
-		sendSSE(w, flusher, "chunk", map[string]interface{}{
+		sendSSE(w, "chunk", map[string]interface{}{
 			"text":     chunk,
 			"progress": float64(end) / float64(len(responseText)),
 		})
 	}
 
 	// Send completion event
-	sendSSE(w, flusher, "complete", map[string]interface{}{
+	sendSSE(w, "complete", map[string]interface{}{
 		"session_id":      response.SessionID,
 		"matched_patterns": response.MatchedPatterns,
 		"confidence":      response.Confidence,
-		"execution_time":  response.ExecutionTimeMs,
+		"execution_time":  response.ExecutionTime,
 	})
 
 	return nil
 }
 
 // sendSSE sends a Server-Sent Event
-func sendSSE(w http.ResponseWriter, flusher http.Flusher, event string, data interface{}) {
+func sendSSE(w *echo.Response, event string, data interface{}) {
 	dataJSON, _ := json.Marshal(data)
 	fmt.Fprintf(w, "event: %s\n", event)
 	fmt.Fprintf(w, "data: %s\n\n", string(dataJSON))
-	flusher.Flush()
+	w.Flush()
 }
 
 // GetSession retrieves an inference session by ID

@@ -336,7 +336,6 @@ func (e *Engine) storeSession(ctx context.Context, req *InferenceRequest, resp *
 	// Marshal reasoning trace
 	reasoningJSON, _ := json.Marshal(resp.ReasoningTrace)
 	contextJSON, _ := json.Marshal(req.Context)
-	matchedPatternsJSON, _ := json.Marshal(resp.MatchedPatterns)
 
 	record.Set("session_id", resp.SessionID)
 	record.Set("query", req.Query)

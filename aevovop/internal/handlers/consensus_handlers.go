@@ -8,6 +8,7 @@ import (
 	"github.com/labstack/echo/v5"
 	"github.com/pocketbase/pocketbase"
 	"github.com/pocketbase/pocketbase/apis"
+	"github.com/pocketbase/pocketbase/models"
 )
 
 // ConsensusHandlers contains all consensus-related HTTP handlers
@@ -86,10 +87,10 @@ func (h *ConsensusHandlers) SubmitVote(c echo.Context) error {
 // getValidatorIDFromContext extracts the validator ID from the request context
 func (h *ConsensusHandlers) getValidatorIDFromContext(c echo.Context) (string, error) {
 	// Try to get from PocketBase auth record
-	authRecord, _ := c.Get(apis.ContextAuthRecordKey).(*apis.RequestInfo)
-	if authRecord != nil && authRecord.AuthRecord != nil {
+	authRecord, _ := c.Get(apis.ContextAuthRecordKey).(*models.Record)
+	if authRecord != nil {
 		// Use the authenticated user's ID as validator ID
-		return authRecord.AuthRecord.Id, nil
+		return authRecord.Id, nil
 	}
 
 	// Fallback: try custom header for API keys or node authentication
@@ -110,9 +111,9 @@ func (h *ConsensusHandlers) getValidatorIDFromContext(c echo.Context) (string, e
 
 // getUserIDFromContext extracts the user ID from the request context
 func (h *ConsensusHandlers) getUserIDFromContext(c echo.Context) (string, error) {
-	authRecord, _ := c.Get(apis.ContextAuthRecordKey).(*apis.RequestInfo)
-	if authRecord != nil && authRecord.AuthRecord != nil {
-		return authRecord.AuthRecord.Id, nil
+	authRecord, _ := c.Get(apis.ContextAuthRecordKey).(*models.Record)
+	if authRecord != nil {
+		return authRecord.Id, nil
 	}
 	return "", fmt.Errorf("not authenticated")
 }

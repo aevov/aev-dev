@@ -4,6 +4,7 @@ import (
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/daos"
 	m "github.com/pocketbase/pocketbase/migrations"
+	"github.com/pocketbase/pocketbase/models"
 	"github.com/pocketbase/pocketbase/models/schema"
 )
 
@@ -12,9 +13,10 @@ func init() {
 		dao := daos.New(db)
 
 		// Create security_scans collection
-		scansCollection := &schema.Collection{}
+		scansCollection := &models.Collection{}
 		scansCollection.Name = "security_scans"
-		scansCollection.Type = "base"
+		scansCollection.Type = models.CollectionTypeBase
+		scansCollection.Schema = schema.NewSchema()
 		scansCollection.Schema.AddField(&schema.SchemaField{
 			Name:     "scan_id",
 			Type:     schema.FieldTypeText,
@@ -71,9 +73,10 @@ func init() {
 		}
 
 		// Create security_detections collection
-		detectionsCollection := &schema.Collection{}
+		detectionsCollection := &models.Collection{}
 		detectionsCollection.Name = "security_detections"
-		detectionsCollection.Type = "base"
+		detectionsCollection.Type = models.CollectionTypeBase
+		detectionsCollection.Schema = schema.NewSchema()
 		detectionsCollection.Schema.AddField(&schema.SchemaField{
 			Name:     "detection_id",
 			Type:     schema.FieldTypeText,
@@ -145,9 +148,10 @@ func init() {
 		}
 
 		// Create security_quarantine collection
-		quarantineCollection := &schema.Collection{}
+		quarantineCollection := &models.Collection{}
 		quarantineCollection.Name = "security_quarantine"
-		quarantineCollection.Type = "base"
+		quarantineCollection.Type = models.CollectionTypeBase
+		quarantineCollection.Schema = schema.NewSchema()
 		quarantineCollection.Schema.AddField(&schema.SchemaField{
 			Name:     "quarantine_id",
 			Type:     schema.FieldTypeText,
@@ -199,9 +203,10 @@ func init() {
 		}
 
 		// Create security_policies collection
-		policiesCollection := &schema.Collection{}
+		policiesCollection := &models.Collection{}
 		policiesCollection.Name = "security_policies"
-		policiesCollection.Type = "base"
+		policiesCollection.Type = models.CollectionTypeBase
+		policiesCollection.Schema = schema.NewSchema()
 		policiesCollection.Schema.AddField(&schema.SchemaField{
 			Name:     "policy_id",
 			Type:     schema.FieldTypeText,

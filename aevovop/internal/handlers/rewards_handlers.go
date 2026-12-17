@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"net/http"
+	"strconv"
 
 	"github.com/aevov/aevovop/internal/rewards"
 	"github.com/labstack/echo/v5"
@@ -183,13 +184,13 @@ func (h *RewardsHandlers) GetTransactionHistory(c echo.Context) error {
 	offset := 0
 
 	if l := c.QueryParam("limit"); l != "" {
-		if parsedLimit, err := c.QueryParamInt("limit"); err == nil {
+		if parsedLimit, err := strconv.Atoi(l); err == nil {
 			limit = parsedLimit
 		}
 	}
 
 	if o := c.QueryParam("offset"); o != "" {
-		if parsedOffset, err := c.QueryParamInt("offset"); err == nil {
+		if parsedOffset, err := strconv.Atoi(o); err == nil {
 			offset = parsedOffset
 		}
 	}

@@ -77,7 +77,7 @@ func (d *Distributor) Distribute(ctx context.Context, req *DistributionRequest) 
 	}
 
 	// Distribute each reward
-	totalAmount := 0.0
+	totalAmount := int64(0)
 	successCount := 0
 	failCount := 0
 	transactions := make([]*Transaction, 0)
@@ -204,15 +204,15 @@ func (d *Distributor) getReward(ctx context.Context, rewardID string) (*Reward, 
 	}
 
 	reward := &Reward{
-		ID:           record.GetString("reward_id"),
-		NodeID:       record.GetString("node_id"),
-		Type:         RewardType(record.GetString("reward_type")),
-		Amount:       record.GetFloat("amount"),
-		Currency:     record.GetString("currency"),
-		BaseAmount:   record.GetFloat("base_amount"),
-		BonusAmount:  record.GetFloat("bonus_amount"),
-		Multiplier:   record.GetFloat("multiplier"),
-		CalculatedAt: record.GetDateTime("calculated_at").Time(),
+		ID:            record.GetString("reward_id"),
+		NodeID:        record.GetString("node_id"),
+		Type:          RewardType(record.GetString("reward_type")),
+		Amount:        MustRecordInt64(record, "amount"),
+		Currency:      record.GetString("currency"),
+		BaseAmount:    MustRecordInt64(record, "base_amount"),
+		BonusAmount:   MustRecordInt64(record, "bonus_amount"),
+		Multiplier:    record.GetFloat("multiplier"),
+		CalculatedAt:  record.GetDateTime("calculated_at").Time(),
 		TransactionID: record.GetString("transaction_id"),
 	}
 
@@ -242,14 +242,27 @@ func (d *Distributor) getPendingRewards(ctx context.Context, nodeID string) ([]*
 
 	rewards := make([]*Reward, len(records))
 	for i, record := range records {
+		amount, err := RecordInt64(record, "amount")
+		if err != nil {
+			return nil, err
+		}
+		baseAmount, err := RecordInt64(record, "base_amount")
+		if err != nil {
+			return nil, err
+		}
+		bonusAmount, err := RecordInt64(record, "bonus_amount")
+		if err != nil {
+			return nil, err
+		}
+
 		rewards[i] = &Reward{
 			ID:           record.GetString("reward_id"),
 			NodeID:       record.GetString("node_id"),
 			Type:         RewardType(record.GetString("reward_type")),
-			Amount:       record.GetFloat("amount"),
+			Amount:       amount,
 			Currency:     record.GetString("currency"),
-			BaseAmount:   record.GetFloat("base_amount"),
-			BonusAmount:  record.GetFloat("bonus_amount"),
+			BaseAmount:   baseAmount,
+			BonusAmount:  bonusAmount,
 			Multiplier:   record.GetFloat("multiplier"),
 			CalculatedAt: record.GetDateTime("calculated_at").Time(),
 		}
@@ -274,14 +287,27 @@ func (d *Distributor) getAllPendingRewards(ctx context.Context) ([]*Reward, erro
 
 	rewards := make([]*Reward, len(records))
 	for i, record := range records {
+		amount, err := RecordInt64(record, "amount")
+		if err != nil {
+			return nil, err
+		}
+		baseAmount, err := RecordInt64(record, "base_amount")
+		if err != nil {
+			return nil, err
+		}
+		bonusAmount, err := RecordInt64(record, "bonus_amount")
+		if err != nil {
+			return nil, err
+		}
+
 		rewards[i] = &Reward{
 			ID:           record.GetString("reward_id"),
 			NodeID:       record.GetString("node_id"),
 			Type:         RewardType(record.GetString("reward_type")),
-			Amount:       record.GetFloat("amount"),
+			Amount:       amount,
 			Currency:     record.GetString("currency"),
-			BaseAmount:   record.GetFloat("base_amount"),
-			BonusAmount:  record.GetFloat("bonus_amount"),
+			BaseAmount:   baseAmount,
+			BonusAmount:  bonusAmount,
 			Multiplier:   record.GetFloat("multiplier"),
 			CalculatedAt: record.GetDateTime("calculated_at").Time(),
 		}
@@ -362,12 +388,12 @@ func (d *Distributor) GetRewardHistory(ctx context.Context, nodeID string, perio
 	}
 
 	// Calculate totals
-	totalRewards := 0.0
-	rewardsByType := make(map[RewardType]float64)
+	totalRewards := int64(0)
+	rewardsByType := make(map[RewardType]int64)
 	var lastReward *Reward
 
 	for i, record := range records {
-		amount := record.GetFloat("amount")
+		amount := MustRecordInt64(record, "amount")
 		rewardType := RewardType(record.GetString("reward_type"))
 
 		totalRewards += amount

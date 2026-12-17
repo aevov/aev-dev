@@ -32,14 +32,14 @@ func NewCalculator(app *pocketbase.PocketBase, config *RewardConfig) *Calculator
 // DefaultRewardConfig returns default reward configuration
 func DefaultRewardConfig() *RewardConfig {
 	return &RewardConfig{
-		BaseRewards: map[RewardType]float64{
-			RewardTypeValidation:        10.0,
-			RewardTypePatternSubmission: 5.0,
-			RewardTypeStorageProvision:  2.0,
-			RewardTypeInferenceExecution: 1.0,
-			RewardTypeUptime:            0.5,
-			RewardTypeReferral:          20.0,
-			RewardTypeBonus:             0.0, // Variable
+		BaseRewards: map[RewardType]int64{
+			RewardTypeValidation:         10 * BaseUnitsPerAEV,
+			RewardTypePatternSubmission:  5 * BaseUnitsPerAEV,
+			RewardTypeStorageProvision:   2 * BaseUnitsPerAEV,
+			RewardTypeInferenceExecution: 1 * BaseUnitsPerAEV,
+			RewardTypeUptime:             500_000,
+			RewardTypeReferral:           20 * BaseUnitsPerAEV,
+			RewardTypeBonus:              0, // Variable
 		},
 		ReputationMultipliers: map[string]float64{
 			"0-39":   0.5,
@@ -51,20 +51,20 @@ func DefaultRewardConfig() *RewardConfig {
 			"medium": 1.0,
 			"high":   1.3,
 		},
-		MinimumStake:      100.0,
+		MinimumStake:      100 * BaseUnitsPerAEV,
 		MinimumReputation: 30.0,
 		RewardCooldowns: map[RewardType]int{
-			RewardTypeValidation:        0,     // No cooldown
-			RewardTypePatternSubmission: 3600,  // 1 hour
-			RewardTypeStorageProvision:  86400, // 1 day
+			RewardTypeValidation:         0,     // No cooldown
+			RewardTypePatternSubmission:  3600,  // 1 hour
+			RewardTypeStorageProvision:   86400, // 1 day
 			RewardTypeInferenceExecution: 0,
-			RewardTypeUptime:            86400, // 1 day
-			RewardTypeReferral:          0,
+			RewardTypeUptime:             86400, // 1 day
+			RewardTypeReferral:           0,
 		},
-		TransferFeePercent: 0.01, // 1%
-		MinimumTransferFee: 0.1,
-		MinStakeLockDays:   7,
-		MaxStakeLockDays:   365,
+		TransferFeePercent:  0.01, // 1%
+		MinimumTransferFee:  100_000,
+		MinStakeLockDays:    7,
+		MaxStakeLockDays:    365,
 		EarlyUnstakePenalty: 0.1, // 10%
 		SlashingEnabled:     true,
 		MaxSlashPercent:     0.5, // 50%
@@ -126,9 +126,10 @@ func (c *Calculator) Calculate(ctx context.Context, req *RewardCalculationReques
 	// Calculate total multiplier
 	totalMultiplier := reputationMultiplier * qualityMultiplier * difficultyMultiplier * urgencyMultiplier
 
-	// Calculate final amount
-	finalAmount := baseAmount * totalMultiplier
-	bonusAmount := finalAmount * stakeBonus
+	// Calculate final amount in base units; each rate application rounds to
+	// the nearest base unit so no float residue survives into a balance.
+	finalAmount := ScaleRound(baseAmount, totalMultiplier)
+	bonusAmount := ScaleRound(finalAmount, stakeBonus)
 
 	reward := &Reward{
 		ID:           c.generateRewardID(req),
@@ -199,7 +200,7 @@ func (c *Calculator) calculateStakeBonus(ctx context.Context, nodeID string) flo
 	}
 
 	// Up to 20% bonus for staking
-	bonus := (stakedAmount / 1000.0) * 0.1
+	bonus := (float64(stakedAmount) / 1000.0 / float64(BaseUnitsPerAEV)) * 0.1
 	if bonus > 0.2 {
 		bonus = 0.2
 	}
@@ -222,8 +223,8 @@ func (c *Calculator) getNodeReputation(ctx context.Context, nodeID string) float
 	return record.GetFloat("reputation_score")
 }
 
-// getNodeStakedAmount retrieves total staked amount for a node
-func (c *Calculator) getNodeStakedAmount(ctx context.Context, nodeID string) float64 {
+// getNodeStakedAmount retrieves total staked amount for a node in base units
+func (c *Calculator) getNodeStakedAmount(ctx context.Context, nodeID string) int64 {
 	records, err := c.app.Dao().FindRecordsByFilter(
 		"stakes",
 		"node_id = {:nodeID} && unstaked_at = ''",
@@ -234,12 +235,12 @@ func (c *Calculator) getNodeStakedAmount(ctx context.Context, nodeID string) flo
 	)
 
 	if err != nil {
-		return 0.0
+		return 0
 	}
 
-	total := 0.0
+	total := int64(0)
 	for _, record := range records {
-		total += record.GetFloat("amount")
+		total += MustRecordInt64(record, "amount")
 	}
 
 	return total
@@ -280,7 +281,7 @@ func (c *Calculator) getLastReward(ctx context.Context, nodeID string, rewardTyp
 		ID:           record.GetString("reward_id"),
 		NodeID:       record.GetString("node_id"),
 		Type:         RewardType(record.GetString("reward_type")),
-		Amount:       record.GetFloat("amount"),
+		Amount:       MustRecordInt64(record, "amount"),
 		CalculatedAt: record.GetDateTime("calculated_at").Time(),
 	}, nil
 }

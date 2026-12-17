@@ -45,9 +45,9 @@ func (wm *WalletManager) CreateWallet(ctx context.Context, nodeID, publicKey str
 	record.Set("wallet_id", walletID)
 	record.Set("address", address)
 	record.Set("node_id", nodeID)
-	record.Set("balance", 0.0)
-	record.Set("locked_balance", 0.0)
-	record.Set("staked_balance", 0.0)
+	record.Set("balance", int64(0))
+	record.Set("locked_balance", int64(0))
+	record.Set("staked_balance", int64(0))
 	record.Set("currency", "AEV")
 	record.Set("public_key", publicKey)
 
@@ -119,8 +119,8 @@ func (wm *WalletManager) GetBalance(ctx context.Context, address string) (*Balan
 	}, nil
 }
 
-// UpdateBalance updates wallet balance
-func (wm *WalletManager) UpdateBalance(ctx context.Context, address string, amount float64, locked bool) error {
+// UpdateBalance updates wallet balance in base units
+func (wm *WalletManager) UpdateBalance(ctx context.Context, address string, amount int64, locked bool) error {
 	record, err := wm.app.Dao().FindFirstRecordByFilter(
 		"wallets",
 		"address = {:address}",
@@ -131,15 +131,21 @@ func (wm *WalletManager) UpdateBalance(ctx context.Context, address string, amou
 		return fmt.Errorf("wallet not found: %w", err)
 	}
 
-	currentBalance := record.GetFloat("balance")
-	currentLocked := record.GetFloat("locked_balance")
+	currentBalance, err := RecordInt64(record, "balance")
+	if err != nil {
+		return err
+	}
+	currentLocked, err := RecordInt64(record, "locked_balance")
+	if err != nil {
+		return err
+	}
 
 	if locked {
 		record.Set("locked_balance", currentLocked+amount)
 	} else {
 		// Check for sufficient balance if negative amount
 		if amount < 0 && currentBalance < -amount {
-			return fmt.Errorf("insufficient balance: have %.2f, need %.2f", currentBalance, -amount)
+			return fmt.Errorf("insufficient balance: have %s, need %s", ToAEVString(currentBalance), ToAEVString(-amount))
 		}
 		record.Set("balance", currentBalance+amount)
 	}
@@ -149,10 +155,10 @@ func (wm *WalletManager) UpdateBalance(ctx context.Context, address string, amou
 	return wm.app.Dao().SaveRecord(record)
 }
 
-// TransferBalance transfers balance between wallets
-func (wm *WalletManager) TransferBalance(ctx context.Context, from, to string, amount float64) error {
+// TransferBalance transfers balance between wallets in base units
+func (wm *WalletManager) TransferBalance(ctx context.Context, from, to string, amount int64) error {
 	if amount <= 0 {
-		return fmt.Errorf("invalid transfer amount: %.2f", amount)
+		return fmt.Errorf("invalid transfer amount: %s", ToAEVString(amount))
 	}
 
 	// Get sender wallet
@@ -163,7 +169,7 @@ func (wm *WalletManager) TransferBalance(ctx context.Context, from, to string, a
 
 	// Check sufficient balance
 	if fromWallet.Balance < amount {
-		return fmt.Errorf("insufficient balance: have %.2f, need %.2f", fromWallet.Balance, amount)
+		return fmt.Errorf("insufficient balance: have %s, need %s", ToAEVString(fromWallet.Balance), ToAEVString(amount))
 	}
 
 	// Deduct from sender
@@ -181,10 +187,10 @@ func (wm *WalletManager) TransferBalance(ctx context.Context, from, to string, a
 	return nil
 }
 
-// LockBalance locks a portion of the balance
-func (wm *WalletManager) LockBalance(ctx context.Context, address string, amount float64) error {
+// LockBalance locks a portion of the balance in base units
+func (wm *WalletManager) LockBalance(ctx context.Context, address string, amount int64) error {
 	if amount <= 0 {
-		return fmt.Errorf("invalid lock amount: %.2f", amount)
+		return fmt.Errorf("invalid lock amount: %s", ToAEVString(amount))
 	}
 
 	record, err := wm.app.Dao().FindFirstRecordByFilter(
@@ -197,13 +203,19 @@ func (wm *WalletManager) LockBalance(ctx context.Context, address string, amount
 		return fmt.Errorf("wallet not found: %w", err)
 	}
 
-	currentBalance := record.GetFloat("balance")
-	currentLocked := record.GetFloat("locked_balance")
+	currentBalance, err := RecordInt64(record, "balance")
+	if err != nil {
+		return err
+	}
+	currentLocked, err := RecordInt64(record, "locked_balance")
+	if err != nil {
+		return err
+	}
 
 	availableBalance := currentBalance - currentLocked
 
 	if availableBalance < amount {
-		return fmt.Errorf("insufficient available balance: have %.2f, need %.2f", availableBalance, amount)
+		return fmt.Errorf("insufficient available balance: have %s, need %s", ToAEVString(availableBalance), ToAEVString(amount))
 	}
 
 	record.Set("locked_balance", currentLocked+amount)
@@ -212,10 +224,10 @@ func (wm *WalletManager) LockBalance(ctx context.Context, address string, amount
 	return wm.app.Dao().SaveRecord(record)
 }
 
-// UnlockBalance unlocks a portion of the locked balance
-func (wm *WalletManager) UnlockBalance(ctx context.Context, address string, amount float64) error {
+// UnlockBalance unlocks a portion of the locked balance in base units
+func (wm *WalletManager) UnlockBalance(ctx context.Context, address string, amount int64) error {
 	if amount <= 0 {
-		return fmt.Errorf("invalid unlock amount: %.2f", amount)
+		return fmt.Errorf("invalid unlock amount: %s", ToAEVString(amount))
 	}
 
 	record, err := wm.app.Dao().FindFirstRecordByFilter(
@@ -228,10 +240,13 @@ func (wm *WalletManager) UnlockBalance(ctx context.Context, address string, amou
 		return fmt.Errorf("wallet not found: %w", err)
 	}
 
-	currentLocked := record.GetFloat("locked_balance")
+	currentLocked, err := RecordInt64(record, "locked_balance")
+	if err != nil {
+		return err
+	}
 
 	if currentLocked < amount {
-		return fmt.Errorf("insufficient locked balance: have %.2f, need %.2f", currentLocked, amount)
+		return fmt.Errorf("insufficient locked balance: have %s, need %s", ToAEVString(currentLocked), ToAEVString(amount))
 	}
 
 	record.Set("locked_balance", currentLocked-amount)
@@ -240,8 +255,8 @@ func (wm *WalletManager) UnlockBalance(ctx context.Context, address string, amou
 	return wm.app.Dao().SaveRecord(record)
 }
 
-// UpdateStakedBalance updates the staked balance
-func (wm *WalletManager) UpdateStakedBalance(ctx context.Context, address string, amount float64) error {
+// UpdateStakedBalance updates the staked balance in base units
+func (wm *WalletManager) UpdateStakedBalance(ctx context.Context, address string, amount int64) error {
 	record, err := wm.app.Dao().FindFirstRecordByFilter(
 		"wallets",
 		"address = {:address}",
@@ -252,11 +267,14 @@ func (wm *WalletManager) UpdateStakedBalance(ctx context.Context, address string
 		return fmt.Errorf("wallet not found: %w", err)
 	}
 
-	currentStaked := record.GetFloat("staked_balance")
+	currentStaked, err := RecordInt64(record, "staked_balance")
+	if err != nil {
+		return err
+	}
 	newStaked := currentStaked + amount
 
 	if newStaked < 0 {
-		return fmt.Errorf("invalid staked balance after update: %.2f", newStaked)
+		return fmt.Errorf("invalid staked balance after update: %s", ToAEVString(newStaked))
 	}
 
 	record.Set("staked_balance", newStaked)
@@ -310,9 +328,9 @@ func (wm *WalletManager) recordToWallet(record *models.Record) *Wallet {
 		ID:             record.GetString("wallet_id"),
 		Address:        record.GetString("address"),
 		NodeID:         record.GetString("node_id"),
-		Balance:        record.GetFloat("balance"),
-		LockedBalance:  record.GetFloat("locked_balance"),
-		StakedBalance:  record.GetFloat("staked_balance"),
+		Balance:        MustRecordInt64(record, "balance"),
+		LockedBalance:  MustRecordInt64(record, "locked_balance"),
+		StakedBalance:  MustRecordInt64(record, "staked_balance"),
 		Currency:       record.GetString("currency"),
 		PublicKey:      record.GetString("public_key"),
 		CreatedAt:      record.GetDateTime("created").Time(),
@@ -327,12 +345,12 @@ func (wm *WalletManager) recordToTransaction(record *models.Record) *Transaction
 		Type:        TransactionType(record.GetString("type")),
 		From:        record.GetString("from"),
 		To:          record.GetString("to"),
-		Amount:      record.GetFloat("amount"),
+		Amount:      MustRecordInt64(record, "amount"),
 		Currency:    record.GetString("currency"),
 		Status:      TransactionStatus(record.GetString("status")),
 		Hash:        record.GetString("hash"),
-		BlockHeight: record.GetInt("block_height"),
-		Fee:         record.GetFloat("fee"),
+		BlockHeight: int64(record.GetInt("block_height")),
+		Fee:         MustRecordInt64(record, "fee"),
 		CreatedAt:   record.GetDateTime("created").Time(),
 		FailReason:  record.GetString("fail_reason"),
 	}
