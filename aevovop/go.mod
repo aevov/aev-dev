@@ -8,6 +8,7 @@ require (
 )
 
 require (
+	github.com/Jesse-wakandaisland/aev-dev v0.0.0-00010101000000-000000000000
 	github.com/aws/aws-sdk-go v1.50.25
 	github.com/btcsuite/btcd/btcec/v2 v2.3.4
 	github.com/decred/dcrd/dcrec/secp256k1/v4 v4.4.1
@@ -93,3 +94,5 @@ require (
 	modernc.org/strutil v1.2.0 // indirect
 	modernc.org/token v1.1.0 // indirect
 )
+
+replace github.com/Jesse-wakandaisland/aev-dev => ..
