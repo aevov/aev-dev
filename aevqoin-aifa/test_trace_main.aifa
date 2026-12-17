@@ -1,0 +1,65 @@
+# Grade harness main for the AevQoin action-trace layer: fixed inputs, eight
+# prints. tools/grade-trace.sh compares these lines against tools/trace-ref.mjs,
+# an independent Node implementation of the same chain, DRBG and seal, run on
+# the same constants. Test key only; no production key appears here.
+
+# Constants reach the registers at runtime; a literal above the 20-bit
+# immediate field would be refused by the assembler. This fixture's constants
+# are all strings, so no runtime scale helper is needed here.
+
+# print(n) ends exactly one line (the host's OUT opcode prints "%u\n"), and
+# util's println_int appends a second newline after it. The graded output is
+# byte-identical to the Node reference's stdout, so the integer lines use
+# print directly.
+func print_line_int(n) {
+    print(n);
+}
+
+func main() {
+    let key = str_to_bytes("aevqoin-trace-grade-key");
+    let ops = [];
+    arrpush(ops, str_to_bytes("op0:transfer:1500000"));
+    arrpush(ops, str_to_bytes("op1:stake:250000"));
+    arrpush(ops, str_to_bytes("op2:validate:block-8812"));
+    arrpush(ops, str_to_bytes("op3:reward:node-7:1200"));
+    arrpush(ops, str_to_bytes("op4:seal:evaluation-42"));
+
+    let tokens = trace_sign(key, ops);
+
+    strprint("TOKEN0 ");
+    println(bytes_to_hex(arrget(tokens, 0)));
+    strprint("TOKENFINAL ");
+    println(bytes_to_hex(arrget(tokens, 5)));
+
+    strprint("VERIFY ");
+    print_line_int(trace_verify(key, ops, tokens));
+
+    # Tamper: one operation edited after signing. The chain must break and
+    # the coherence score must fall below the 950-permille gate.
+    let tampered = [];
+    arrpush(tampered, str_to_bytes("op0:transfer:1500000"));
+    arrpush(tampered, str_to_bytes("op1:stake:999999"));
+    arrpush(tampered, str_to_bytes("op2:validate:block-8812"));
+    arrpush(tampered, str_to_bytes("op3:reward:node-7:1200"));
+    arrpush(tampered, str_to_bytes("op4:seal:evaluation-42"));
+
+    strprint("TAMPERED_VERIFY ");
+    print_line_int(trace_verify(key, tampered, tokens));
+    strprint("TCS_PERMILLE ");
+    print_line_int(trace_coherence(key, ops, tokens));
+    strprint("TAMPERED_TCS_PERMILLE ");
+    print_line_int(trace_coherence(key, tampered, tokens));
+
+    # Seal round-trip through the estate cipher: AES-256-CBC, IV drawn from
+    # a seeded generator so the blob is reproducible off-guest.
+    let seed = str_to_bytes("0123456789abcdef0123456789abcdef");
+    let drbg = drbg_from_seed(seed);
+    let enc_key = str_to_bytes("aevqoin-seal-grade-key-32-bytes!");
+    let pkt = httq_packet_new("node-a", "node-b", 1, str_to_bytes("sealed-evaluation-result-42"), drbg);
+    let sealed = trace_seal(pkt, enc_key, drbg);
+    strprint("SEAL_BLOB ");
+    println(bytes_to_hex(pkt_get_payload(sealed)));
+    let opened = trace_open(sealed, enc_key);
+    strprint("SEAL_OPEN ");
+    println(bytes_to_hex(pkt_get_payload(opened)));
+}

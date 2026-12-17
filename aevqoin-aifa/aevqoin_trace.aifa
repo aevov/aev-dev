@@ -1,0 +1,127 @@
+# AevQoin action-trace layer (QLVM/Aifa) — Phase 1 unit 2 of aevqoin-plan.
+#
+# Two properties, both borrowed from the Neuronance framework
+# (github.com/aevov/neuronance-the-worlds-only-neurological-resonance-framework):
+#
+# 1. Ordered trace signing (the anyonic braid token concept). Every operation
+#    in a validator's action trace appends a token derived from the token
+#    before it, under a chain key:
+#
+#        token_0 = HMAC(key, "AEVQOIN_TRACE_V1")
+#        token_i = HMAC(key, token_{i-1} || op_i)
+#
+#    Editing, deleting or reordering any operation changes every token after
+#    it, so a trace cannot be altered without breaking its own chain. The
+#    Go node enforces isolation; this module computes the verdict.
+#
+# 2. Sealed evaluation results. Sealing reuses the estate's cipher —
+#    httq_encrypt_packet / httq_decrypt_packet in httq_crypto.aifa, which is
+#    AES-256-CBC with a DRBG-drawn IV, not AES-GCM. The plan document names
+#    GCM; the tree has no GCM primitive, and this module claims only what the
+#    concatenated modules implement.
+#
+# Depends on: httq_util.aifa, httq_sha256.aifa, httq_drbg.aifa,
+# httq_aes.aifa, httq_packet.aifa, httq_crypto.aifa, concatenated before
+# this file; there is no include mechanism.
+#
+# Grade with: sh tools/grade-trace.sh (this directory).
+
+# The chain's domain tag, as bytes. It separates this scheme from any other
+# use of the same key under the same HMAC construction.
+func trace_domain() {
+    return str_to_bytes("AEVQOIN_TRACE_V1");
+}
+
+# Genesis token: the chain starts from the domain tag, never from an
+# operation, so an empty trace still carries a key-bound value.
+func trace_genesis(key) {
+    return hmac_sha256(key, trace_domain());
+}
+
+# One chain step: the token for an operation covers the previous token and
+# the operation bytes.
+func trace_step(key, prev_token, op_bytes) {
+    let input = concat_arrays(prev_token, op_bytes);
+    return hmac_sha256(key, input);
+}
+
+# Sign an ordered trace. ops is an array of byte arrays; the result is
+# [token_0, token_1, ..., token_n]: the genesis plus one token per step.
+func trace_sign(key, ops) {
+    let tokens = [];
+    let token = trace_genesis(key);
+    arrpush(tokens, token);
+    let i = 0;
+    let n = arrlen(ops);
+    while (i < n) {
+        token = trace_step(key, token, arrget(ops, i));
+        arrpush(tokens, token);
+        i = i + 1;
+    }
+    return tokens;
+}
+
+# Verify a trace against its tokens. Returns 1 when every token matches the
+# chain recomputed from the operations, 0 otherwise. A single edited
+# operation returns 0 at that position; the tokens after it cannot match a
+# deterministic chain either.
+func trace_verify(key, ops, tokens) {
+    let expected = trace_genesis(key);
+    if (arrays_equal(expected, arrget(tokens, 0)) == 0) {
+        return 0;
+    } else {
+    }
+    let i = 1;
+    let n = arrlen(ops);
+    while (i < n + 1) {
+        expected = trace_step(key, expected, arrget(ops, i - 1));
+        if (arrays_equal(expected, arrget(tokens, i)) == 0) {
+            return 0;
+        } else {
+        }
+        i = i + 1;
+    }
+    return 1;
+}
+
+# Trajectory Coherence Score, in permille: the fraction of the token list
+# that verifies from the genesis. A tampered operation stops the chain at
+# that point, so every token at and after the edit counts as incoherent.
+# The plan's gate is 950 permille (0.95); a validator below it stops
+# validating. Integer division truncates, so the score never rounds up.
+func trace_coherence(key, ops, tokens) {
+    let total = arrlen(tokens);
+    if (total == 0) {
+        return 0;
+    } else {
+    }
+    let expected = trace_genesis(key);
+    let verified = 0;
+    if (arrays_equal(expected, arrget(tokens, 0)) == 1) {
+        verified = 1;
+    } else {
+    }
+    let i = 1;
+    while (i < total) {
+        expected = trace_step(key, expected, arrget(ops, i - 1));
+        if (arrays_equal(expected, arrget(tokens, i)) == 1) {
+            verified = verified + 1;
+        } else {
+        }
+        i = i + 1;
+    }
+    return verified * 1000 / total;
+}
+
+# Seal an evaluation result into a packet. The cipher is AES-256-CBC with a
+# DRBG-drawn IV (httq_crypto.aifa), the estate's existing seal; the IV rides
+# inside the blob, so a reveal site does not track generator state.
+func trace_seal(packet, encryption_key, drbg) {
+    return httq_encrypt_packet(packet, encryption_key, drbg);
+}
+
+# Reveal a sealed packet. Returns the packet with the payload replaced by
+# the decrypted bytes, or an empty payload when the blob does not open.
+func trace_open(packet, encryption_key) {
+    return httq_decrypt_packet(packet, encryption_key);
+}
