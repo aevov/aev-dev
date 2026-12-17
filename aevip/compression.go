@@ -231,7 +231,7 @@ func (d *Defragmenter) AddFragment(pkt *Packet) ([]byte, bool, error) {
 		fs = &fragmentSet{
 			total:     totalFragments,
 			received:  make(map[uint16][]byte),
-			timestamp: pkt.Timestamp,
+			timestamp: int64(pkt.Timestamp),
 		}
 		d.fragments[fragmentID] = fs
 	}

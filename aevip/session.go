@@ -33,10 +33,12 @@ type Session struct {
 	defragmenter  *Defragmenter
 	channels      *ChannelManager
 	sequenceID    uint32
+	seqMu         sync.Mutex
 	remoteVersion uint8
 
 	// Statistics
-	stats SessionStats
+	stats   SessionStats
+	statsMu sync.Mutex
 
 	// Control
 	ctx    context.Context
@@ -95,6 +97,9 @@ func NewSession(config SessionConfig) (*Session, error) {
 	}
 
 	session.state.Store(StateNew)
+
+	// Wire channel sends to this session's transport path.
+	session.channels.SetDeliver(session.sendPacket)
 
 	// Initialize encryption if enabled
 	if config.EnableEncryption {
@@ -158,6 +163,11 @@ func (s *Session) Close() error {
 	// Send close packet
 	_ = s.sendClose()
 
+	// Close the transport before waiting: receiveLoop blocks in
+	// transport.Receive, and context cancellation does not unblock a
+	// pending read on a connection.
+	transportErr := s.transport.Close()
+
 	// Cancel context and wait for goroutines
 	s.cancel()
 	s.wg.Wait()
@@ -165,13 +175,8 @@ func (s *Session) Close() error {
 	// Close channels
 	s.channels.CloseAll()
 
-	// Close transport
-	if err := s.transport.Close(); err != nil {
-		return err
-	}
-
 	s.state.Store(StateClosed)
-	return nil
+	return transportErr
 }
 
 // Send sends data on a channel
@@ -220,13 +225,17 @@ func (s *Session) receiveLoop() {
 			pkt, err := s.transport.Receive()
 			if err != nil {
 				if s.state.Load().(SessionState) != StateClosing {
-					atomic.AddUint64(&s.stats.ErrorCount, 1)
+					s.statsMu.Lock()
+					s.stats.ErrorCount++
+					s.statsMu.Unlock()
 				}
 				continue
 			}
 
 			if err := s.handlePacket(pkt); err != nil {
-				atomic.AddUint64(&s.stats.ErrorCount, 1)
+				s.statsMu.Lock()
+				s.stats.ErrorCount++
+				s.statsMu.Unlock()
 			}
 		}
 	}
@@ -234,9 +243,11 @@ func (s *Session) receiveLoop() {
 
 // handlePacket processes a received packet
 func (s *Session) handlePacket(pkt *Packet) error {
-	atomic.AddUint64(&s.stats.PacketsReceived, 1)
-	atomic.AddUint64(&s.stats.BytesReceived, uint64(len(pkt.Payload)))
+	s.statsMu.Lock()
+	s.stats.PacketsReceived++
+	s.stats.BytesReceived += uint64(len(pkt.Payload))
 	s.stats.LastActivity = time.Now()
+	s.statsMu.Unlock()
 
 	// Decrypt if needed
 	if s.crypto != nil && pkt.HasFlag(FlagEncrypted) {
@@ -349,10 +360,12 @@ func (s *Session) sendClose() error {
 
 // sendPacket sends a packet
 func (s *Session) sendPacket(pkt *Packet) error {
-	s.mu.Lock()
+	// seqMu, not s.mu: Start holds s.mu while calling sendConnect, and
+	// Channel.Send reaches here from application goroutines.
+	s.seqMu.Lock()
 	pkt.SequenceID = s.sequenceID
 	s.sequenceID++
-	s.mu.Unlock()
+	s.seqMu.Unlock()
 
 	pkt.SessionID = s.id
 	pkt.Timestamp = uint64(time.Now().UnixNano())
@@ -371,13 +384,17 @@ func (s *Session) sendPacket(pkt *Packet) error {
 
 	// Send packet
 	if err := s.transport.Send(pkt); err != nil {
-		atomic.AddUint64(&s.stats.ErrorCount, 1)
+		s.statsMu.Lock()
+		s.stats.ErrorCount++
+		s.statsMu.Unlock()
 		return err
 	}
 
-	atomic.AddUint64(&s.stats.PacketsSent, 1)
-	atomic.AddUint64(&s.stats.BytesSent, uint64(len(pkt.Payload)))
+	s.statsMu.Lock()
+	s.stats.PacketsSent++
+	s.stats.BytesSent += uint64(len(pkt.Payload))
 	s.stats.LastActivity = time.Now()
+	s.statsMu.Unlock()
 
 	return nil
 }
@@ -401,7 +418,10 @@ func (s *Session) maintenanceLoop() {
 			s.defragmenter.PruneOld(60 * time.Second.Nanoseconds())
 
 			// Send keepalive ping
-			if time.Since(s.stats.LastActivity) > 30*time.Second {
+			s.statsMu.Lock()
+			idle := time.Since(s.stats.LastActivity)
+			s.statsMu.Unlock()
+			if idle > 30*time.Second {
 				ping := NewPacket(PacketTypePing, 0)
 				_ = s.sendPacket(ping)
 			}
@@ -411,6 +431,8 @@ func (s *Session) maintenanceLoop() {
 
 // Stats returns session statistics
 func (s *Session) Stats() SessionStats {
+	s.statsMu.Lock()
+	defer s.statsMu.Unlock()
 	return s.stats
 }
 

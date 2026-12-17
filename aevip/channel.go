@@ -17,6 +17,7 @@ type Channel struct {
 	id         uint32
 	sendQueue  chan *Packet
 	recvQueue  chan *Packet
+	deliver    func(*Packet) error
 	closed     bool
 	mu         sync.RWMutex
 	ctx        context.Context
@@ -54,6 +55,11 @@ func (c *Channel) Send(data []byte) error {
 	pkt := NewPacket(PacketTypeData, c.id)
 	pkt.Payload = data
 	c.lastActive = time.Now()
+
+	// When wired to a session, hand the packet straight to the transport path.
+	if c.deliver != nil {
+		return c.deliver(pkt)
+	}
 
 	select {
 	case c.sendQueue <- pkt:
@@ -122,6 +128,7 @@ func (c *Channel) LastActive() time.Time {
 // ChannelManager manages multiple channels for a session
 type ChannelManager struct {
 	channels map[uint32]*Channel
+	deliver  func(*Packet) error
 	mu       sync.RWMutex
 	nextID   uint32
 }
@@ -139,6 +146,17 @@ func NewChannelManager() *ChannelManager {
 	return cm
 }
 
+// SetDeliver wires every channel to a session's packet send path. Channels
+// created before or after this call inherit the same function.
+func (cm *ChannelManager) SetDeliver(fn func(*Packet) error) {
+	cm.mu.Lock()
+	defer cm.mu.Unlock()
+	cm.deliver = fn
+	for _, ch := range cm.channels {
+		ch.deliver = fn
+	}
+}
+
 // CreateChannel creates a new channel with auto-assigned ID
 func (cm *ChannelManager) CreateChannel() *Channel {
 	cm.mu.Lock()
@@ -148,6 +166,7 @@ func (cm *ChannelManager) CreateChannel() *Channel {
 	cm.nextID++
 
 	ch := NewChannel(id)
+	ch.deliver = cm.deliver
 	cm.channels[id] = ch
 
 	return ch
@@ -172,6 +191,7 @@ func (cm *ChannelManager) GetOrCreateChannel(id uint32) *Channel {
 	}
 
 	ch := NewChannel(id)
+	ch.deliver = cm.deliver
 	cm.channels[id] = ch
 
 	// Update nextID if necessary

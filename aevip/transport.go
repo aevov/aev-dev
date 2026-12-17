@@ -133,18 +133,15 @@ func (t *TCPTransport) Send(packet *Packet) error {
 		return err
 	}
 
-	t.mu.Lock()
-	defer t.mu.Unlock()
-
+	// net.Conn supports one concurrent reader and one concurrent writer;
+	// no lock here. A lock held across Receive blocked every Send for as
+	// long as the peer was idle.
 	_, err = t.conn.Write(data)
 	return err
 }
 
 func (t *TCPTransport) Receive() (*Packet, error) {
 	buf := make([]byte, PacketSize)
-
-	t.mu.Lock()
-	defer t.mu.Unlock()
 
 	n := 0
 	for n < PacketSize {
