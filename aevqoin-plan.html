@@ -1,0 +1,296 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>AevQoin — Current State and Path to aevqoin.q</title>
+<style>
+  :root {
+    --bg: #0d0f1a;
+    --panel: #161a2b;
+    --panel-2: #1c2138;
+    --text: #e8eaf2;
+    --muted: #9aa1b9;
+    --violet: #8b7cf6;
+    --teal: #4fd1c5;
+    --amber: #f6ad55;
+    --rose: #f687b3;
+    --green: #68d391;
+    --red: #fc8181;
+    --line: #2a3050;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+    line-height: 1.6;
+    padding: 0 0 3rem 0;
+  }
+  header {
+    background: linear-gradient(135deg, #1a1035 0%, #0d0f1a 60%, #10233a 100%);
+    border-bottom: 1px solid var(--line);
+    padding: 3rem 2rem 2.5rem;
+    text-align: center;
+  }
+  header h1 { font-size: 2rem; letter-spacing: 0.02em; }
+  header h1 .aev { color: var(--violet); }
+  header p.sub { color: var(--muted); margin-top: 0.6rem; max-width: 52rem; margin-left: auto; margin-right: auto; }
+  .stamp { display: inline-block; margin-top: 1rem; padding: 0.25rem 0.9rem; border: 1px solid var(--line); border-radius: 999px; color: var(--teal); font-size: 0.8rem; }
+  main { max-width: 64rem; margin: 0 auto; padding: 2rem 1.5rem; }
+  section { margin-bottom: 2.5rem; }
+  h2 {
+    font-size: 1.3rem; color: var(--violet);
+    border-left: 4px solid var(--violet);
+    padding-left: 0.75rem; margin-bottom: 1rem;
+  }
+  h3 { font-size: 1.05rem; color: var(--teal); margin: 1.2rem 0 0.5rem; }
+  p { margin-bottom: 0.7rem; }
+  .lead { color: var(--muted); }
+  table { width: 100%; border-collapse: collapse; margin: 0.8rem 0 1.2rem; font-size: 0.92rem; }
+  th, td { text-align: left; padding: 0.55rem 0.7rem; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { color: var(--muted); font-weight: 600; background: var(--panel); }
+  td code, p code, li code { background: var(--panel-2); padding: 0.1rem 0.4rem; border-radius: 4px; font-size: 0.85em; color: var(--amber); }
+  .tag { display: inline-block; padding: 0.1rem 0.6rem; border-radius: 999px; font-size: 0.75rem; font-weight: 600; }
+  .tag.done { background: rgba(104,211,145,0.15); color: var(--green); border: 1px solid var(--green); }
+  .tag.partial { background: rgba(246,173,85,0.15); color: var(--amber); border: 1px solid var(--amber); }
+  .tag.absent { background: rgba(252,129,129,0.15); color: var(--red); border: 1px solid var(--red); }
+  .tag.defect { background: rgba(246,135,179,0.15); color: var(--rose); border: 1px solid var(--rose); }
+  .card {
+    background: var(--panel); border: 1px solid var(--line);
+    border-radius: 10px; padding: 1.2rem 1.4rem; margin-bottom: 1.2rem;
+  }
+  .phase { border-top: 3px solid var(--violet); }
+  .phase.p2 { border-top-color: var(--teal); }
+  .phase.p3 { border-top-color: var(--amber); }
+  .phase h2 { border-left-color: inherit; }
+  .phase.p2 h2 { color: var(--teal); }
+  .phase.p3 h2 { color: var(--amber); }
+  ol.steps { margin: 0.5rem 0 0.5rem 1.4rem; }
+  ol.steps li { margin-bottom: 0.7rem; }
+  .effort { color: var(--muted); font-size: 0.88rem; margin-top: 0.6rem; }
+  .flow { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; margin: 0.8rem 0; }
+  .flow .node { background: var(--panel-2); border: 1px solid var(--line); border-radius: 8px; padding: 0.5rem 0.9rem; font-size: 0.88rem; }
+  .flow .arrow { color: var(--violet); font-size: 1.1rem; }
+  ul.notes { margin: 0.5rem 0 0.5rem 1.4rem; }
+  ul.notes li { margin-bottom: 0.5rem; }
+  .constraint { border-left: 4px solid var(--rose); background: var(--panel); padding: 0.9rem 1.2rem; border-radius: 0 8px 8px 0; margin-bottom: 0.8rem; }
+  .constraint .name { color: var(--rose); font-weight: 600; }
+  footer {
+    border-top: 1px solid var(--line); margin-top: 2rem; padding: 1.5rem 2rem;
+    text-align: center; color: var(--muted); font-size: 0.85rem;
+  }
+  footer .hue-a { color: var(--violet); }
+  footer .hue-b { color: var(--teal); }
+  footer .hue-c { color: var(--amber); }
+</style>
+</head>
+<body>
+
+<header>
+  <h1><span class="aev">AevQoin</span> (AQ) — Current State and Path to aevqoin.q</h1>
+  <p class="sub">What exists locally and in the repos, what the Go node is missing, and the three phases to ship a usable system at <code>archive1.web5-q.com/aevqoin.q</code>, following the serving pattern already proven by <code>/drive.q</code> and <code>/qns.q</code>.</p>
+  <span class="stamp">Survey read 2026-12-17</span>
+</header>
+
+<main>
+
+<section>
+  <h2>Rebrand note — AevCoin is now AevQoin (AQ)</h2>
+  <div class="constraint" style="border-left-color: var(--violet);">
+    <span class="name" style="color: var(--violet);">Why the new name.</span>
+    The token formerly designated AevCoin (AEV) is renamed AevQoin, abbreviated AQ. The new name states what the environment is: a Quantum Native Environment. The chain is served under a <code>.q</code> label (<code>aevqoin.q</code>), its critical security runs on QLVM/Aifa — the estate's quantum-native VM and language — and its vocabulary follows the estate's quantum-native terminology rather than classical compute framing. The name change makes that fact part of the identity instead of an implementation detail.
+  </div>
+  <ul class="notes">
+    <li><strong>Name and ticker:</strong> AevQoin, AQ. Every public surface in this plan uses the new name.</li>
+    <li><strong>Still says AEV today:</strong> the designated record (<code>aevov/aevcoin</code>), the Hugging Face Space (<code>wpwakanda/aevcoin</code>), the Go node's address prefix and currency string (<code>wallet_manager.go</code>, transactions store <code>currency: "AEV"</code>), and the base-unit constant name in code. These are facts about existing artifacts, kept as written.</li>
+    <li><strong>Rebrand work items:</strong> update the designated record to AevQoin/AQ with a dated SUPERSEDED entry for the AevCoin identity (superseded identities stay dated — the AevCoin row is added to SUPERSEDED.md, not removed); rename the repo and Space at the owner's pace; switch the address prefix and currency string in the node when the record update lands, behind a migration so existing addresses remain resolvable.</li>
+    <li><strong>Nothing revives earlier identities:</strong> the rebrand adds one dated row; it does not reopen any of the four identities already listed in SUPERSEDED.md.</li>
+  </ul>
+</section>
+
+<section>
+  <h2>1. What exists today</h2>
+  <p class="lead">All paths below are on this host. The record and the published Space are done and verified; the gap is between the specification and running code.</p>
+  <table>
+    <tr><th>Asset</th><th>Location</th><th>State</th></tr>
+    <tr>
+      <td>Designated record — <code>aevov/aevcoin</code>, tip <code>ae5d070</code> (2026-12-16)</td>
+      <td><code>~/Documents/Qoder/2026-12-09/b5694260/scratch/aevcoin-repo/repo</code></td>
+      <td><span class="tag done">complete</span> README, SUPERSEDED, EMISSION, paper (15 sections), CITATION, figures</td>
+    </tr>
+    <tr>
+      <td>Published static Space — <code>wpwakanda/aevcoin</code> on Hugging Face</td>
+      <td><code>scratch/hf-aevcoin/site</code> + generator lane</td>
+      <td><span class="tag done">published</span> index, emission, naming, relation, sources; gate PASS 0 findings, 2026-12-16</td>
+    </tr>
+    <tr>
+      <td>Go node — <code>aevovop</code> (50 files, 13,551 LOC, PocketBase + Echo)</td>
+      <td><code>scratch/aev-dev-clone/aevovop</code></td>
+      <td><span class="tag partial">prototype</span> API server with wallet/reward/consensus routes; untouched since 2026-12-12; 0 test files</td>
+    </tr>
+    <tr>
+      <td>Networking library — <code>aevip</code> (2,579 LOC, dual-AEAD ChaCha20Poly1305 + AES-256-GCM)</td>
+      <td><code>scratch/aev-dev-clone/aevip</code></td>
+      <td><span class="tag partial">library only</span> no main, not wired to the node</td>
+    </tr>
+    <tr>
+      <td>SDK stubs — <code>aevovop-js</code>, <code>-rust</code>, <code>-dart</code></td>
+      <td><code>scratch/aev-dev-clone/</code></td>
+      <td><span class="tag partial">stubs</span> ~100–450 lines each, no wallet or key functionality, none installed or built</td>
+    </tr>
+    <tr>
+      <td>Wallet CLI, block explorer, faucet, testnet</td>
+      <td>—</td>
+      <td><span class="tag absent">absent</span> zero matches for faucet/explorer/testnet in any tree</td>
+    </tr>
+  </table>
+
+  <h3>Designated token parameters (from the record)</h3>
+  <div class="card">
+    <ul class="notes">
+      <li>AQ, Proof-of-Coherence; cap 21,000,000; fixed-width integer balances at 6 decimals</li>
+      <li>6-second blocks; 100,800-block epochs (7 days); first-epoch pool 50,000 AQ</li>
+      <li>Halving every 210 epochs (~4.02 years); emission closes exactly at cap via 8 halvings (496,031/496,032 base-unit split per epoch)</li>
+      <li>Record layer: BIP-340 Schnorr over secp256k1, plus ML-DSA-65</li>
+      <li>20-byte address: <code>AEV</code> prefix + first 40 hex of SHA-256 over the public key (<code>wallet_manager.go:296-298</code>)</li>
+      <li>Block hash selects exactly one of 256 Odù coordinates</li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <h2>2. Gap analysis — the aevovop Go node</h2>
+  <p class="lead">Graded against the record's own status table and a rooted grep over every <code>.go</code> file.</p>
+  <table>
+    <tr><th>Component</th><th>State</th><th>Detail</th></tr>
+    <tr><td>HTTP/RPC API server (9 route groups)</td><td><span class="tag done">implemented</span></td><td>PocketBase + Echo; wallets create/balance/transfer/transactions; 15 reward handlers</td></tr>
+    <tr><td>Rewards: calculator, distributor, staking, fee/lock/slash</td><td><span class="tag partial">prototype</span></td><td>present and runnable, no tests</td></tr>
+    <tr><td>Address derivation (<code>AEV</code> + 40 hex)</td><td><span class="tag done">implemented</span></td><td><code>wallet_manager.go:296-298</code></td></tr>
+    <tr><td>Balances</td><td><span class="tag defect">defect</span></td><td>stored as 64-bit floats (<code>types.go:83-85</code>); the record designates 6-decimal fixed-width integers</td></tr>
+    <tr><td>Consensus: validator selection</td><td><span class="tag partial">prototype</span></td><td>reputation-ordered, 3–21 validators (<code>engine.go:146-149</code>)</td></tr>
+    <tr><td>Transaction signatures</td><td><span class="tag absent">absent</span></td><td>rooted grep for <code>ecdsa|schnorr|secp256|btcec</code> returns 0 lines; tx hash hashes its own fields; the signature column is never read</td></tr>
+    <tr><td>Vote attribution</td><td><span class="tag absent">absent</span></td><td>SHA-256 of a formattable string including wall-clock time</td></tr>
+    <tr><td>WaterChain: blocks, mining, merkle, finality</td><td><span class="tag absent">absent</span></td><td>specified only in the paper; no chain code exists</td></tr>
+    <tr><td>P2P networking</td><td><span class="tag absent">absent</span></td><td>node registry/heartbeat/websocket only; <code>aevip</code> is separate and un-wired</td></tr>
+    <tr><td>Persistence</td><td><span class="tag done">present</span></td><td>PocketBase/SQLite via 6 migrations</td></tr>
+    <tr><td>Tests</td><td><span class="tag absent">absent</span></td><td>0 <code>_test.go</code> files</td></tr>
+    <tr><td>Runnable entry points</td><td><span class="tag partial">server only</span></td><td>no wallet CLI, no <code>cmd/</code> directory</td></tr>
+  </table>
+</section>
+
+<section>
+  <h2>3. The serving pattern to copy (drive.q / qns.q)</h2>
+  <p class="lead">How the two existing apps reach a visitor, measured on the live door and in the local configs.</p>
+  <div class="flow">
+    <span class="node">visitor → archive1.web5-q.com</span><span class="arrow">→</span>
+    <span class="node">QuantumResonance-Native public tree<br>(cr8os-w167/the-luci-project)</span><span class="arrow">→</span>
+    <span class="node">fly app cr8-algo</span><span class="arrow">→</span>
+    <span class="node">front-door Caddy<br>(Caddyfile.aevovq3web)</span><span class="arrow">→</span>
+    <span class="node">cr8-client gateway<br>127.0.0.1:47832</span>
+  </div>
+  <ul class="notes">
+    <li>The front door forwards any <code>/&lt;label&gt;.q(/...)</code> path to the gateway, which serves the site — so <code>/aevqoin.q</code> needs a site entry, not a new route rule.</li>
+    <li><code>/drive.q</code> proxies login/signup/dashboard to the Next.js tier (fly app <code>aevovq3-web</code>, port 8001).</li>
+    <li><code>/qns.q</code> and <code>/dns.q</code> expose their own <code>/api</code> endpoints under the label; the DNS manager RPC needs a 32-char bearer token injected by the cr8-extension.</li>
+    <li>Deploy target for the archive1 pages is fly app <code>cr8-algo</code> with <code>fly.algo.toml</code>. The typebot brief states: do not deploy without the owner.</li>
+  </ul>
+</section>
+
+<section>
+  <h2>4. Phase 1 — finish the protocol (aevovop)</h2>
+  <div class="card phase">
+    <p class="lead">The largest gap. The record itself grades WaterChain as "specified only here". Ordered so each step is testable before the next depends on it.</p>
+    <ol class="steps">
+      <li><strong>Integer balances.</strong> Replace float64 with fixed-width integer base units at 6 decimals, matching the designation. Migration for existing PocketBase rows. Test: a balance of 0.000001 plus 0.000002 equals exactly 0.000003. <em>Done — commit efdb87e, 9 acceptance tests pass, migration read-back verified.</em></li>
+      <li><strong>Transaction signatures.</strong> BIP-340 Schnorr over secp256k1 per the record; verification on every tx; replace the SHA-256-of-string vote attribution with signed votes. Test: a tx signed with the wrong key is rejected, and a tampered field invalidates the signature.</li>
+      <li><strong>WaterChain.</strong> Block structure, merkle root, PoC validator selection with signed votes, finality rule, 6-second block cadence. Test: two competing blocks at the same height resolve by the finality rule deterministically.</li>
+      <li><strong>Emission.</strong> Implement <code>EMISSION.md</code> exactly: first-epoch pool 50,000 AQ, halving every 210 epochs, 496,031/496,032 split, closure at 21,000,000 with no rounding remainder. Test: simulate all 8 halvings; the sum equals the cap to the base unit.</li>
+      <li><strong>P2P via aevip.</strong> Wire the existing dual-AEAD transport into node discovery, block and tx gossip, and relay. Test: two nodes on separate ports converge on the same chain tip.</li>
+      <li><strong>Wallet tooling.</strong> Keygen and seed backup CLI, signing, broadcast; address derivation already exists. No <code>cmd/</code> directory today — this creates it.</li>
+      <li><strong>Test suite.</strong> Zero test files exist now. Unit tests for steps 1–6 plus an integration test that runs a 3-validator local network to finality.</li>
+    </ol>
+    <p class="effort">Sizing: weeks of focused work for a prototype-grade single-node system; months for a genuinely distributed, reviewed testnet.</p>
+
+    <h3>Security split — Go versus QLVM/Aifa</h3>
+    <p>Critical security runs in two places, chosen by what each can do correctly. Curve arithmetic stays in Go because Aifa has 20-bit immediates and no elliptic-curve support; trace integrity, sealing and node isolation move to QLVM/Aifa, borrowing the security concepts from <code>github.com/aevov/neuronance-the-worlds-only-neurological-resonance-framework</code>.</p>
+    <table>
+      <tr><th>Concern</th><th>Where it runs</th><th>Basis</th></tr>
+      <tr><td>Transaction and vote signatures (BIP-340 Schnorr / secp256k1)</td><td>Go</td><td>The record's designation. Aifa cannot host curve arithmetic; a wrong implementation here forges funds.</td></tr>
+      <tr><td>Ordered action-trace signing (anyonic braid token concept)</td><td>Aifa/QLVM</td><td>Neuronance's topological invariant: each operation appends a token derived from the previous, so any edit invalidates every later token. Implemented with the existing <code>httq_crypto.aifa</code> HMAC-SHA256 (<code>hmac_sha256</code>, <code>httq_sign_packet</code>, <code>httq_verify_signature</code>).</td></tr>
+      <tr><td>Sealed evaluation results</td><td>Aifa/QLVM</td><td>Neuronance's seal: AES-256-GCM sealed results with consensus-based reveal. Existing modules: <code>httq_aes.aifa</code>, <code>httq_crypto.aifa</code> encrypt/decrypt_packet, DRBG from <code>httq_drbg.aifa</code>.</td></tr>
+      <tr><td>Trajectory Coherence Score gate (≥ 0.95)</td><td>Aifa/QLVM</td><td>Neuronance's TCS gate: a validator whose action trace coherence drops below the threshold stops validating. The score is computed over the signed trace, so it cannot be spoofed without breaking the trace first.</td></tr>
+      <tr><td>Tamper-node isolation (lattice self-policing)</td><td>Aifa/QLVM + Go</td><td>Neuronance's Verify isolation: a node presenting an invalid trace or a below-threshold coherence score is isolated from the validator set. The trace check runs in Aifa; isolation enforcement (removing the node from the PoC selection) runs in the Go consensus engine.</td></tr>
+      <tr><td>Block and chain integrity hashes</td><td>Go</td><td>SHA-256 merkle construction is already in the Go node and needs no Aifa layer; the Aifa trace layer signs over these hashes rather than recomputing them.</td></tr>
+    </table>
+    <p>The Aifa side is graded against the estate's existing gates (<code>qde_sigv4.aifa</code> is byte-identical against its Node reference; the sigv4 grading harness is the model for any new Aifa module). Nothing moves to Aifa until it has a grading gate that fails when the module is wrong.</p>
+  </div>
+</section>
+
+<section>
+  <h2>5. Phase 2 — the user-facing app</h2>
+  <div class="card phase p2">
+    <p class="lead">Nothing exists yet. The wallet UI follows the drive.q pattern; the API shape follows qns.q and dns.q.</p>
+    <ol class="steps">
+      <li><strong>Web wallet UI</strong> — balance, send, receive, transaction history, seed backup and restore.</li>
+      <li><strong>Block explorer</strong> — blocks, transactions, validator set, emission progress against the 21,000,000 cap.</li>
+      <li><strong>Node RPC under the label</strong> — expose the node API at <code>/aevqoin.q/api/*</code> through the front door, the same shape as <code>/qns.q/api</code> and <code>/dns.q/api/qdns</code>.</li>
+      <li><strong>Auth</strong> — decide whether the wallet API is peer-gated like the gateway's peer arms or token-bearing like the DNS manager; the cr8-extension token injection pattern is the existing model.</li>
+    </ol>
+    <p class="effort">Sizing: days, because drive.q and qns.q give a working serving pattern to copy.</p>
+  </div>
+</section>
+
+<section>
+  <h2>6. Phase 3 — deployment</h2>
+  <div class="card phase p3">
+    <ol class="steps">
+      <li><strong>Run the node.</strong> Fly app or a service behind the local gateway; the PocketBase/SQLite migrations already exist. A fly app keeps it reachable like <code>aevovq3-web</code>.</li>
+      <li><strong>Register the label.</strong> Add the <code>aevqoin.q</code> site entry to the QuantumResonance-Native public tree (or proxy the label to the fly app). The front door already routes generic <code>/&lt;label&gt;.q</code> paths; gateway site registration is the piece to verify first.</li>
+      <li><strong>Owner gate.</strong> Every fly deploy needs the owner's go-ahead per <code>qns-typebot-brief.md</code>. Stage locally, verify through the door, then deploy on approval.</li>
+      <li><strong>Shared-board row.</strong> Before the first write to a shared repo, re-read <code>~/aevovq3-native/docs/CROSS-AGENT-STATUS.md</code>; append a dated row after each landing.</li>
+    </ol>
+    <p class="effort">Sizing: days, dominated by verification reads rather than new code.</p>
+  </div>
+</section>
+
+<section>
+  <h2>7. Constraints carried into every phase</h2>
+  <div class="constraint">
+    <span class="name">Money check.</span> The estate's published surfaces grade against a check that flags per-unit valuation language. The wallet and explorer print balances, counts and emission progress — never a price per AQ.
+  </div>
+  <div class="constraint">
+    <span class="name">Honest capability claims.</span> The aev-dev record grades consensus "implemented at prototype depth". Until Phase 1 steps 2–4 land, any public surface says prototype, not network.
+  </div>
+  <div class="constraint">
+    <span class="name">Superseded identities stay dated.</span> Four earlier token identities are listed in SUPERSEDED.md against their own dates; nothing new revives them.
+  </div>
+  <div class="constraint">
+    <span class="name">Deploy authorization.</span> Fly deploys and pushes to shared repos need the owner; local builds, gates and verification runs do not.
+  </div>
+</section>
+
+<section>
+  <h2>8. Suggested order of work</h2>
+  <table>
+    <tr><th>#</th><th>Unit</th><th>Depends on</th><th>Proves done by</th></tr>
+    <tr><td>1</td><td>Integer balances + migration — <em>done, efdb87e</em></td><td>—</td><td>arithmetic test at base units (9 tests pass); migration read-back on a temp SQLite</td></tr>
+    <tr><td>2</td><td>Schnorr tx + vote signatures (Go) + Aifa trace signing/sealing</td><td>1</td><td>wrong-key reject test; tampered-field test; Aifa trace gate fails on an edited operation</td></tr>
+    <tr><td>3</td><td>WaterChain blocks + finality</td><td>2</td><td>two-node convergence test</td></tr>
+    <tr><td>4</td><td>Emission schedule</td><td>3</td><td>8-halving simulation sums to 21,000,000 exactly</td></tr>
+    <tr><td>5</td><td>aevip P2P wiring</td><td>3</td><td>discovery + gossip test across ports</td></tr>
+    <tr><td>6</td><td>Wallet CLI (<code>cmd/</code>)</td><td>2</td><td>keygen → sign → broadcast → visible in balance</td></tr>
+    <tr><td>7</td><td>Web wallet + explorer + <code>/aevqoin.q/api</code></td><td>3, 6</td><td>browser run against a local node, then through the door</td></tr>
+    <tr><td>8</td><td>Deploy (owner-gated)</td><td>7</td><td>live <code>archive1.web5-q.com/aevqoin.q</code> answers; read-back logged</td></tr>
+  </table>
+</section>
+
+</main>
+
+<footer>
+  AevQoin development survey · <span class="hue-a">record aevov/aevcoin @ ae5d070</span> · <span class="hue-b">node aevovop @ bdf3b68</span> · <span class="hue-c">Space wpwakanda/aevcoin, gate PASS 2026-12-16</span><br>
+  Compiled 2026-12-17 from local trees and the live door.
+</footer>
+
+</body>
+</html>
