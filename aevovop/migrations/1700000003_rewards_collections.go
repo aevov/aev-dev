@@ -171,6 +171,16 @@ func init() {
 					Type:     schema.FieldTypeText,
 					Required: false,
 				},
+				&schema.SchemaField{
+					Name:     "signature",
+					Type:     schema.FieldTypeText,
+					Required: false,
+				},
+				&schema.SchemaField{
+					Name:     "public_key",
+					Type:     schema.FieldTypeText,
+					Required: false,
+				},
 			),
 			Indexes: []string{
 				"CREATE INDEX idx_transaction_hash ON transactions (hash)",

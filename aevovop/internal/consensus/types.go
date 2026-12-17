@@ -51,7 +51,8 @@ type Vote struct {
 	Confidence  float64                `json:"confidence"` // 0.0-1.0
 	Reasoning   string                 `json:"reasoning,omitempty"`
 	Evidence    map[string]interface{} `json:"evidence,omitempty"`
-	Signature   string                 `json:"signature"`
+	Signature   string                 `json:"signature"`  // BIP-340, hex
+	PublicKey   string                 `json:"public_key"` // x-only, hex
 	Timestamp   time.Time              `json:"timestamp"`
 	Weight      float64                `json:"weight"` // Based on reputation
 }
@@ -93,13 +94,17 @@ type InitiateRequest struct {
 	InitiatedBy string                 `json:"initiated_by,omitempty"` // User ID of initiator
 }
 
-// VoteRequest represents a request to submit a vote
+// VoteRequest represents a request to submit a vote. The vote is signed by
+// the validator: Signature and PublicKey carry a BIP-340 signature over the
+// canonical vote payload, which the engine verifies before recording.
 type VoteRequest struct {
 	RoundID    string                 `json:"round_id"`
 	Decision   VoteDecision           `json:"decision"`
 	Confidence float64                `json:"confidence"`
 	Reasoning  string                 `json:"reasoning,omitempty"`
 	Evidence   map[string]interface{} `json:"evidence,omitempty"`
+	Signature  string                 `json:"signature"`
+	PublicKey  string                 `json:"public_key"`
 }
 
 // ConsensusConfig represents consensus configuration

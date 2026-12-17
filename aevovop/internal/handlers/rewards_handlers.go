@@ -1,7 +1,9 @@
 package handlers
 
 import (
+	"log"
 	"net/http"
+	"os"
 	"strconv"
 
 	"github.com/aevov/aevovop/internal/rewards"
@@ -25,6 +27,16 @@ func NewRewardsHandlers(app *pocketbase.PocketBase) *RewardsHandlers {
 	calculator := rewards.NewCalculator(app, config)
 	walletManager := rewards.NewWalletManager(app)
 	transactionManager := rewards.NewTransactionManager(app, walletManager, config)
+	// AEV_TREASURY_SECKEY is the 32-byte BIP-340 secret key, hex-encoded.
+	// With it set, transactions are signed at creation and their signatures
+	// verified at confirmation. An invalid value stops startup: a node that
+	// silently ran unsigned under an operator's intended key would misreport
+	// its own security state.
+	if secret := os.Getenv("AEV_TREASURY_SECKEY"); secret != "" {
+		if err := transactionManager.SetTreasuryKey(secret); err != nil {
+			log.Fatalf("aevovop: AEV_TREASURY_SECKEY rejected: %v", err)
+		}
+	}
 	stakingManager := rewards.NewStakingManager(app, walletManager, transactionManager, config)
 	distributor := rewards.NewDistributor(app, calculator, walletManager, transactionManager)
 

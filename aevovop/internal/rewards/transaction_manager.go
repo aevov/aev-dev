@@ -6,8 +6,10 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"strconv"
 	"time"
 
+	"github.com/aevov/aevovop/internal/signing"
 	"github.com/pocketbase/pocketbase"
 	"github.com/pocketbase/pocketbase/models"
 )
@@ -17,6 +19,7 @@ type TransactionManager struct {
 	app           *pocketbase.PocketBase
 	walletManager *WalletManager
 	config        *RewardConfig
+	treasury      *signing.KeyPair
 }
 
 // NewTransactionManager creates a new transaction manager
@@ -30,6 +33,35 @@ func NewTransactionManager(app *pocketbase.PocketBase, walletManager *WalletMana
 		walletManager: walletManager,
 		config:        config,
 	}
+}
+
+// SetTreasuryKey configures the key that signs transactions. With the key
+// set, CreateTransaction signs every transaction and ConfirmTransaction
+// verifies the signature before executing it; without the key the node runs
+// unsigned and confirmation skips the check, matching prototype behavior.
+func (tm *TransactionManager) SetTreasuryKey(hexSecret string) error {
+	key, err := signing.KeyPairFromSecretHex(hexSecret)
+	if err != nil {
+		return fmt.Errorf("treasury key: %w", err)
+	}
+	tm.treasury = key
+	return nil
+}
+
+// txDigest builds the canonical 32-byte signing message for a transaction.
+// Every field is length-prefixed under the domain tag, so no pair of
+// field values can imitate another. BlockHeight is excluded: it is assigned
+// when a block confirms the transaction, after signing.
+func txDigest(tx *Transaction) [32]byte {
+	return signing.Digest("AEVQOIN_TX_V1",
+		tx.ID,
+		string(tx.Type),
+		tx.From,
+		tx.To,
+		strconv.FormatInt(tx.Amount, 10),
+		strconv.FormatInt(tx.Fee, 10),
+		tx.Hash,
+	)
 }
 
 // CreateTransaction creates a new transaction with an amount in base units
@@ -59,12 +91,43 @@ func (tm *TransactionManager) CreateTransaction(ctx context.Context, txType Tran
 	// Generate hash
 	tx.Hash = tm.generateTransactionHash(tx)
 
+	// Sign with the treasury key when configured. The signature covers
+	// every stored field except the block height, which is assigned later.
+	if tm.treasury != nil {
+		sig, err := signing.SignHex(tm.treasury, txDigest(tx))
+		if err != nil {
+			return nil, fmt.Errorf("signing transaction: %w", err)
+		}
+		tx.Signature = sig
+		tx.PublicKey = hex.EncodeToString(tm.treasury.Public)
+	}
+
 	// Store transaction
 	if err := tm.storeTransaction(ctx, tx); err != nil {
 		return nil, fmt.Errorf("failed to store transaction: %w", err)
 	}
 
 	return tx, nil
+}
+
+// verifyTransactionSignature checks the stored BIP-340 signature against
+// the canonical digest. A transaction signed under a key other than the
+// configured treasury key is rejected, as is a transaction whose stored
+// fields were edited after signing.
+func (tm *TransactionManager) verifyTransactionSignature(tx *Transaction) error {
+	if tm.treasury == nil {
+		// No treasury key configured: the node runs unsigned and
+		// confirmation proceeds without a signature check, matching the
+		// prototype behavior. Configuring the key makes signing mandatory.
+		return nil
+	}
+	if tx.Signature == "" || tx.PublicKey == "" {
+		return fmt.Errorf("transaction %s is unsigned", tx.ID)
+	}
+	if tx.PublicKey != hex.EncodeToString(tm.treasury.Public) {
+		return fmt.Errorf("transaction %s was signed under a different key", tx.ID)
+	}
+	return signing.VerifyHex(tx.PublicKey, txDigest(tx), tx.Signature)
 }
 
 // ConfirmTransaction confirms a pending transaction
@@ -76,6 +139,12 @@ func (tm *TransactionManager) ConfirmTransaction(ctx context.Context, transactio
 
 	if tx.Status != TransactionStatusPending {
 		return fmt.Errorf("transaction is not pending: %s", tx.Status)
+	}
+
+	// Verify the BIP-340 signature before any state change. A failure
+	// returns here with the transaction still pending.
+	if err := tm.verifyTransactionSignature(tx); err != nil {
+		return fmt.Errorf("transaction signature check failed: %w", err)
 	}
 
 	// Execute the transaction based on type
@@ -232,6 +301,8 @@ func (tm *TransactionManager) storeTransaction(ctx context.Context, tx *Transact
 	record.Set("hash", tx.Hash)
 	record.Set("block_height", tx.BlockHeight)
 	record.Set("fee", tx.Fee)
+	record.Set("signature", tx.Signature)
+	record.Set("public_key", tx.PublicKey)
 
 	metadataJSON, _ := json.Marshal(tx.Metadata)
 	record.Set("metadata", string(metadataJSON))
@@ -305,6 +376,8 @@ func (tm *TransactionManager) recordToTransaction(record *models.Record) *Transa
 		Fee:         MustRecordInt64(record, "fee"),
 		CreatedAt:   record.GetDateTime("created").Time(),
 		FailReason:  record.GetString("fail_reason"),
+		Signature:   record.GetString("signature"),
+		PublicKey:   record.GetString("public_key"),
 	}
 
 	confirmedAt := record.GetDateTime("confirmed_at")

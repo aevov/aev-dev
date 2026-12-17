@@ -73,6 +73,8 @@ type Transaction struct {
 	CreatedAt   time.Time              `json:"created_at"`
 	ConfirmedAt *time.Time             `json:"confirmed_at,omitempty"`
 	FailReason  string                 `json:"fail_reason,omitempty"`
+	Signature   string                 `json:"signature,omitempty"`  // BIP-340, hex
+	PublicKey   string                 `json:"public_key,omitempty"` // x-only, hex
 }
 
 // Wallet represents an AevCoin wallet

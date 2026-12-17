@@ -6,8 +6,10 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"strconv"
 	"time"
 
+	"github.com/aevov/aevovop/internal/signing"
 	"github.com/pocketbase/pocketbase"
 	"github.com/pocketbase/pocketbase/models"
 )
@@ -149,6 +151,14 @@ func (e *Engine) SubmitVote(ctx context.Context, req *VoteRequest, validatorID s
 		weight, _ = e.getValidatorWeight(ctx, validatorID)
 	}
 
+	// Verify the validator's BIP-340 signature over the canonical vote
+	// payload before the vote is recorded. The payload excludes the
+	// server-set timestamp; replay of the same signature into another round
+	// is caught by the round ID inside the digest.
+	if err := signing.VerifyHex(req.PublicKey, voteDigest(req.RoundID, validatorID, req.Decision, req.Confidence, req.Reasoning), req.Signature); err != nil {
+		return nil, fmt.Errorf("vote signature check failed: %w", err)
+	}
+
 	// Create vote
 	vote := &Vote{
 		RoundID:     req.RoundID,
@@ -157,7 +167,8 @@ func (e *Engine) SubmitVote(ctx context.Context, req *VoteRequest, validatorID s
 		Confidence:  req.Confidence,
 		Reasoning:   req.Reasoning,
 		Evidence:    req.Evidence,
-		Signature:   e.generateSignature(req.RoundID, validatorID, req.Decision),
+		Signature:   req.Signature,
+		PublicKey:   req.PublicKey,
 		Timestamp:   time.Now(),
 		Weight:      weight,
 	}
@@ -325,11 +336,20 @@ func (e *Engine) generateRoundID(subject string) string {
 	return hex.EncodeToString(hash[:])[:16]
 }
 
-// generateSignature generates a vote signature
-func (e *Engine) generateSignature(roundID, validatorID string, decision VoteDecision) string {
-	data := fmt.Sprintf("%s:%s:%s:%d", roundID, validatorID, decision, time.Now().Unix())
-	hash := sha256.Sum256([]byte(data))
-	return hex.EncodeToString(hash[:])
+// voteDigest builds the canonical 32-byte signing message for a vote.
+// Confidence is formatted with the shortest representation that round-trips
+// (FormatFloat 'f', -1), so signing and verification compute the same bytes
+// from the same value. The payload excludes the timestamp: the server sets
+// it after verification, and the round ID inside the digest makes a
+// signature from one round invalid in another.
+func voteDigest(roundID, validatorID string, decision VoteDecision, confidence float64, reasoning string) [32]byte {
+	return signing.Digest("AEVQOIN_VOTE_V1",
+		roundID,
+		validatorID,
+		string(decision),
+		strconv.FormatFloat(confidence, 'f', -1, 64),
+		reasoning,
+	)
 }
 
 // storeRound stores a consensus round in the database
