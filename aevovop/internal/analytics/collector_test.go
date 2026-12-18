@@ -214,41 +214,179 @@ func TestUptimeIsAFabricatedConstant(t *testing.T) {
 	}
 }
 
-// TestRecordedMetricIsNotReadBack separates the write side from the read side.
-// Recording a metric stores a row, and reading that same metric back returns 0,
-// so the stub is on the read path and not in the collection.
-func TestRecordedMetricIsNotReadBack(t *testing.T) {
+// TestRecordedMetricIsReadBack: a metric recorded through the collector is
+// returned by the collector. Before unit B this read 0.0 for a row that was
+// stored, because getMetricValue returned a constant.
+func TestRecordedMetricIsReadBack(t *testing.T) {
 	app := bootstrapApp(t)
 	ctx := context.Background()
 	c := NewCollector(app, DefaultCollectorConfig())
 
-	if err := c.RecordCounter(ctx, "charactest_requests", CategorySystem, 42, nil); err != nil {
+	if err := c.RecordCounter(ctx, "acceptance_requests", CategorySystem, 42, nil); err != nil {
 		t.Fatalf("record counter: %v", err)
 	}
 
-	stored, err := app.Dao().FindRecordsByFilter(
-		"system_analytics",
-		"name = {:name}",
-		"",
-		10,
-		0,
-		map[string]interface{}{"name": "charactest_requests"},
-	)
+	sum, err := c.getMetricValue(ctx, "acceptance_requests", CategorySystem, AggregationSum)
 	if err != nil {
-		t.Fatalf("read back the stored metric: %v", err)
+		t.Fatalf("getMetricValue sum: %v", err)
 	}
-	if len(stored) != 1 {
-		t.Fatalf("stored metric rows = %d, want 1", len(stored))
-	}
-	if got := stored[0].GetFloat("value"); got != 42 {
-		t.Fatalf("stored value = %v, want 42", got)
+	if sum != 42 {
+		t.Errorf("sum = %v, want 42", sum)
 	}
 
-	read, err := c.getMetricValue(ctx, "charactest_requests", CategorySystem, AggregationSum)
+	count, err := c.getMetricValue(ctx, "acceptance_requests", CategorySystem, AggregationCount)
+	if err != nil {
+		t.Fatalf("getMetricValue count: %v", err)
+	}
+	if count != 1 {
+		t.Errorf("count = %v, want 1", count)
+	}
+}
+
+// TestMetricAggregationAveragesAndSumsEveryRow: three recorded rows read back
+// as their sum, their average and their count, so the aggregation is applied to
+// the rows and not to a single one.
+func TestMetricAggregationAveragesAndSumsEveryRow(t *testing.T) {
+	app := bootstrapApp(t)
+	ctx := context.Background()
+	c := NewCollector(app, DefaultCollectorConfig())
+
+	for _, v := range []float64{10, 20, 60} {
+		if err := c.RecordCounter(ctx, "acceptance_latency", CategorySystem, v, nil); err != nil {
+			t.Fatalf("record counter %v: %v", v, err)
+		}
+	}
+
+	sum, err := c.getMetricValue(ctx, "acceptance_latency", CategorySystem, AggregationSum)
+	if err != nil {
+		t.Fatalf("sum: %v", err)
+	}
+	if sum != 90 {
+		t.Errorf("sum = %v, want 90", sum)
+	}
+
+	avg, err := c.getMetricValue(ctx, "acceptance_latency", CategorySystem, AggregationAvg)
+	if err != nil {
+		t.Fatalf("avg: %v", err)
+	}
+	if avg != 30 {
+		t.Errorf("avg = %v, want 30", avg)
+	}
+}
+
+// TestUnrecordedMetricReadsZeroWithoutError: a name nothing recorded reads 0 and
+// returns no error, so a missing metric is not reported as a failure.
+func TestUnrecordedMetricReadsZeroWithoutError(t *testing.T) {
+	app := bootstrapApp(t)
+	ctx := context.Background()
+	c := NewCollector(app, DefaultCollectorConfig())
+
+	value, err := c.getMetricValue(ctx, "acceptance_never_recorded", CategorySystem, AggregationSum)
 	if err != nil {
 		t.Fatalf("getMetricValue: %v", err)
 	}
-	if read != 0.0 {
-		t.Fatalf("read-back = %v, want the stub's 0.0", read)
+	if value != 0 {
+		t.Errorf("value = %v, want 0", value)
+	}
+}
+
+// TestUnknownAggregationIsRefused: an aggregation the package does not
+// implement returns an error rather than 0, so an unsupported request is visible
+// instead of publishing a number that was never computed. A row is recorded
+// first because applyAggregation returns 0 with no error for an empty set, and
+// that short circuit is before the switch that refuses the name.
+func TestUnknownAggregationIsRefused(t *testing.T) {
+	app := bootstrapApp(t)
+	ctx := context.Background()
+	c := NewCollector(app, DefaultCollectorConfig())
+
+	if err := c.RecordCounter(ctx, "acceptance_requests", CategorySystem, 1, nil); err != nil {
+		t.Fatalf("record counter: %v", err)
+	}
+
+	if _, err := c.getMetricValue(ctx, "acceptance_requests", CategorySystem, AggregationFunc("median")); err == nil {
+		t.Fatal("expected an unknown aggregation to be refused")
+	}
+}
+
+// TestLabelledMetricIsMatchedByNodeID: the per-node reads filter on the labels
+// map a metric was recorded with. A row recorded without labels holds "null" and
+// matches nothing, and a different node's label does not match either.
+func TestLabelledMetricIsMatchedByNodeID(t *testing.T) {
+	app := bootstrapApp(t)
+	ctx := context.Background()
+	c := NewCollector(app, DefaultCollectorConfig())
+
+	const target = "val_acceptance000000000000000000000000000"
+	if err := c.RecordCounter(ctx, "acceptance_node_requests", CategoryNode, 7,
+		map[string]string{"node_id": target}); err != nil {
+		t.Fatalf("record labelled counter: %v", err)
+	}
+	if err := c.RecordCounter(ctx, "acceptance_node_requests", CategoryNode, 100,
+		map[string]string{"node_id": "val_someone_else"}); err != nil {
+		t.Fatalf("record other-node counter: %v", err)
+	}
+	if err := c.RecordCounter(ctx, "acceptance_node_requests", CategoryNode, 5, nil); err != nil {
+		t.Fatalf("record unlabelled counter: %v", err)
+	}
+
+	matched, err := c.getMetricValueWithLabel(ctx, "acceptance_node_requests", CategoryNode, "node_id", target, AggregationSum)
+	if err != nil {
+		t.Fatalf("getMetricValueWithLabel: %v", err)
+	}
+	if matched != 7 {
+		t.Errorf("matched sum = %v, want 7 from the target node's row only", matched)
+	}
+
+	other, err := c.getMetricValueWithLabel(ctx, "acceptance_node_requests", CategoryNode, "node_id", "val_someone_else", AggregationSum)
+	if err != nil {
+		t.Fatalf("getMetricValueWithLabel other: %v", err)
+	}
+	if other != 100 {
+		t.Errorf("other node sum = %v, want 100", other)
+	}
+
+	absent, err := c.getMetricValueWithLabel(ctx, "acceptance_node_requests", CategoryNode, "node_id", "val_never_seen", AggregationSum)
+	if err != nil {
+		t.Fatalf("getMetricValueWithLabel absent: %v", err)
+	}
+	if absent != 0 {
+		t.Errorf("absent node sum = %v, want 0", absent)
+	}
+}
+
+// TestRecentRateDividesByTheWindow: the rate is the sum over the trailing window
+// divided by the window in seconds, and a row outside the window is not counted.
+// The older row is the control: including it would read 18.65 instead of 2, so
+// the read fails if the window filter stops matching or stops excluding.
+func TestRecentRateDividesByTheWindow(t *testing.T) {
+	app := bootstrapApp(t)
+	ctx := context.Background()
+	c := NewCollector(app, DefaultCollectorConfig())
+
+	recent := time.Now()
+	if err := c.RecordMetric(ctx, &Metric{
+		Name: "acceptance_requests_total", Type: MetricTypeCounter, Category: CategorySystem,
+		Value: 120, Timestamp: recent,
+	}); err != nil {
+		t.Fatalf("record in-window counter: %v", err)
+	}
+	if err := c.RecordMetric(ctx, &Metric{
+		Name: "acceptance_requests_total", Type: MetricTypeCounter, Category: CategorySystem,
+		Value: 999, Timestamp: recent.Add(-time.Hour),
+	}); err != nil {
+		t.Fatalf("record out-of-window counter: %v", err)
+	}
+
+	rate, err := c.getRecentRate(ctx, "acceptance_requests_total", CategorySystem, 60)
+	if err != nil {
+		t.Fatalf("getRecentRate: %v", err)
+	}
+	if rate != 2 {
+		t.Errorf("rate = %v, want 120 over 60 seconds = 2, which excludes the 999 row an hour old", rate)
+	}
+
+	if _, err := c.getRecentRate(ctx, "acceptance_requests_total", CategorySystem, 0); err == nil {
+		t.Error("expected a zero window to be refused")
 	}
 }

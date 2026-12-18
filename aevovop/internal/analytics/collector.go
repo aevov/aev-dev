@@ -12,6 +12,7 @@ import (
 	"github.com/aevov/aevovop/internal/rewards"
 	"github.com/pocketbase/pocketbase"
 	"github.com/pocketbase/pocketbase/models"
+	"github.com/pocketbase/pocketbase/tools/types"
 )
 
 // Collector collects and stores metrics
@@ -450,18 +451,105 @@ func (c *Collector) generateMetricID(metric *Metric) string {
 	return "metric_" + hex.EncodeToString(hash[:])[:16]
 }
 
+// maxMetricRows bounds one metric query. system_analytics is written only by
+// POST /analytics/record, so a read that needs more rows than this is a bound
+// to record, not a case the running node reaches.
+const maxMetricRows = 10000
+
+// getMetricRecords reads the stored rows for one metric name and category,
+// optionally restricted to rows at or after since.
+func (c *Collector) getMetricRecords(ctx context.Context, name string, category MetricCategory, since time.Time) ([]*models.Record, error) {
+	filter := "name = {:name} && category = {:category}"
+	params := map[string]interface{}{
+		"name":     name,
+		"category": string(category),
+	}
+
+	if !since.IsZero() {
+		filter += " && timestamp >= {:since}"
+		// The timestamp column holds PocketBase's date layout in UTC, and the
+		// filter compares it as text, so an RFC3339 param matches no row.
+		params["since"] = since.UTC().Format(types.DefaultDateLayout)
+	}
+
+	records, err := c.app.Dao().FindRecordsByFilter("system_analytics", filter, "", maxMetricRows, 0, params)
+	if err != nil {
+		return nil, fmt.Errorf("reading metric %s: %w", name, err)
+	}
+
+	return records, nil
+}
+
+// metricValues extracts the stored value of each row.
+func metricValues(records []*models.Record) []float64 {
+	values := make([]float64, len(records))
+	for i, record := range records {
+		values[i] = record.GetFloat("value")
+	}
+	return values
+}
+
 func (c *Collector) getMetricValue(ctx context.Context, name string, category MetricCategory, agg AggregationFunc) (float64, error) {
-	// This would query the database and aggregate values
-	// For now, return placeholder
-	return 0.0, nil
+	records, err := c.getMetricRecords(ctx, name, category, time.Time{})
+	if err != nil {
+		return 0, err
+	}
+
+	return applyAggregation(metricValues(records), agg)
 }
 
 func (c *Collector) getMetricValueWithLabel(ctx context.Context, name string, category MetricCategory, labelKey, labelValue string, agg AggregationFunc) (float64, error) {
-	return 0.0, nil
+	records, err := c.getMetricRecords(ctx, name, category, time.Time{})
+	if err != nil {
+		return 0, err
+	}
+
+	matched := make([]*models.Record, 0, len(records))
+	for _, record := range records {
+		if labelMatches(record, labelKey, labelValue) {
+			matched = append(matched, record)
+		}
+	}
+
+	return applyAggregation(metricValues(matched), agg)
 }
 
+// labelMatches reports whether a row's labels map holds the key with the value.
+// The labels column reads back as types.JsonRaw, and a row recorded without
+// labels holds "null", which unmarshals to a nil map and matches nothing.
+func labelMatches(record *models.Record, key, value string) bool {
+	raw, ok := record.Get("labels").(types.JsonRaw)
+	if !ok || len(raw) == 0 {
+		return false
+	}
+
+	var labels map[string]string
+	if err := json.Unmarshal(raw, &labels); err != nil {
+		return false
+	}
+
+	got, ok := labels[key]
+	return ok && got == value
+}
+
+// getRecentRate returns the sum of a metric over the trailing window divided by
+// the window in seconds.
 func (c *Collector) getRecentRate(ctx context.Context, name string, category MetricCategory, seconds int) (float64, error) {
-	return 0.0, nil
+	if seconds <= 0 {
+		return 0, fmt.Errorf("rate window must be positive, got %d seconds", seconds)
+	}
+
+	records, err := c.getMetricRecords(ctx, name, category, time.Now().Add(-time.Duration(seconds)*time.Second))
+	if err != nil {
+		return 0, err
+	}
+
+	total, err := applyAggregation(metricValues(records), AggregationSum)
+	if err != nil {
+		return 0, err
+	}
+
+	return total / float64(seconds), nil
 }
 
 func (c *Collector) getNodeCount(ctx context.Context, status string) (int, error) {
