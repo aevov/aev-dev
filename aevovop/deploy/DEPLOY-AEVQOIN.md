@@ -219,3 +219,42 @@ owner's approval: bdf3b68..6f2b812 (23 commits, all lane-owned, fast-forward
 verified with `git merge-base --is-ancestor` against the fetched tip) plus the
 record commits 2f664c3 and this one; read-back 2f664c3b4ac8 for the first
 push.
+
+## 10. Block-inclusion fix (2026-12-18) — landed, not redeployed
+
+The wallet-send block-inclusion gap recorded in section 8 is fixed in commit
+e599b72 ("Include confirmed wallet transfers in chain blocks"), published to
+`https://github.com/aevov/aev-dev` (fast-forward 17c0bd3..e599b72, read-back
+e599b727faacf05bc5346611c7008b372e68f1c1). This section names and supersedes
+the section-8 sentence "is not included in any block"; the section-8 text is a
+frozen deploy-verification record and is not rewritten.
+
+The fix commits the ledger hash directly rather than re-signing as a p2p.Tx,
+because the two signing domains are incompatible (`AEVQOIN_WALLET_TX_V1` over
+from/to/amount/nonce/timestamp vs `AEVQOIN_P2P_TX_V1` over
+from/to/amount/fee/nonce/memo). `p2p.Node` holds a ledger inclusion queue:
+`AddLedgerTx` pushes a confirmed transfer's 32-byte hash with a mark callback;
+`ProduceBlock` drains the queue into the block's `TxHashes` after the mempool
+hashes, restores the queue on a build or append failure, and marks each entry
+with the new height once the block is appended; `appendRemoteBlock` marks the
+queue entries a peer's block carries. The rewards `TransactionManager` calls an
+inclusion sink after confirmation, and `MarkTransactionIncluded` records the
+carrying height on the transaction row (`block_height`). `RegisterCustomRoutes`
+takes the chain node and wires the sink; `main.go` passes `chainService.Node()`
+when the chain service is available. The wallet history table shows the block
+height so the inclusion is visible in the UI.
+
+`TestWalletSendIsIncludedInBlock` (cmd/aevqoin-wallet) boots a real node on a
+reserved port, sends from the CLI keystore, polls the sender's history until the
+transfer records a block height, then reads that block from the explorer API and
+asserts its `tx_hashes` carry the transfer hash. A mutation read that disables
+the queue drain fails the test (block 1's `tx_hashes` are empty). Build, vet and
+the p2p, rewards, handlers and cmd test packages are green.
+
+The fix is committed and published, but the live fly node `aevqoin-node` has NOT
+been redeployed: that redeploy is owner-gated and not authorized. The deployed
+node still runs the pre-fix image, so wallet sends there still show `tx_count` 0
+in blocks until a redeploy lands e599b72. A redeploy also resets `pb_data`
+(ephemeral across redeploys), so the chain returns to genesis and the wallets
+and balances on the live node are removed unless a persistent volume is attached
+first.
