@@ -214,6 +214,125 @@ func TestUptimeIsAFabricatedConstant(t *testing.T) {
 	}
 }
 
+// seedDistributedReward writes one reward_distributions row the way the
+// calculator leaves it after the distributor confirms it: amount in base units
+// and distributed_at set. amount_aev and recipient_node, the two columns
+// 1700000001 published, stay unset because the runtime never writes them.
+func seedDistributedReward(t *testing.T, app *pocketbase.PocketBase, distributionID, nodeID string, baseAmount int64) {
+	t.Helper()
+
+	collection, err := app.Dao().FindCollectionByNameOrId("reward_distributions")
+	if err != nil {
+		t.Fatalf("reward collection: %v", err)
+	}
+
+	record := models.NewRecord(collection)
+	record.Set("distribution_id", distributionID)
+	record.Set("node_id", nodeID)
+	record.Set("reward_type", "validation")
+	record.Set("status", "distributed")
+	record.Set("amount", baseAmount)
+	record.Set("base_amount", baseAmount)
+	record.Set("currency", "AEV")
+	record.Set("calculated_at", time.Now().UTC().Format(time.RFC3339))
+	record.Set("distributed_at", time.Now().UTC().Format(time.RFC3339))
+	record.Set("transaction_id", "tx_acceptance")
+
+	if err := app.Dao().SaveRecord(record); err != nil {
+		t.Fatalf("save reward distribution %s: %v", distributionID, err)
+	}
+}
+
+// seedOpenStake writes one stakes row with no unstaked_at, the form
+// StakingManager.StoreStake leaves on an open stake.
+func seedOpenStake(t *testing.T, app *pocketbase.PocketBase, stakeID, nodeID string, baseAmount int64) {
+	t.Helper()
+
+	collection, err := app.Dao().FindCollectionByNameOrId("stakes")
+	if err != nil {
+		t.Fatalf("stakes collection: %v", err)
+	}
+
+	record := models.NewRecord(collection)
+	record.Set("stake_id", stakeID)
+	record.Set("node_id", nodeID)
+	record.Set("wallet_address", "AEV"+strings.Repeat("cd", 20))
+	record.Set("amount", baseAmount)
+	record.Set("currency", "AEV")
+	record.Set("started_at", time.Now().UTC().Format(time.RFC3339))
+	record.Set("locked_until", time.Now().UTC().Add(720*time.Hour).Format(time.RFC3339))
+	record.Set("slashed", false)
+
+	if err := app.Dao().SaveRecord(record); err != nil {
+		t.Fatalf("save stake %s: %v", stakeID, err)
+	}
+}
+
+// TestSystemMetricsReadSeededState is unit C's acceptance read: on a database
+// holding three online registry nodes and one confirmed reward, the published
+// system and network metrics carry those numbers instead of the zeros and
+// constants the getters used to return. Before the corrections active_nodes was
+// 0 (the collector counted a collection no migration creates),
+// total_rewards_issued was 0 (a reward was distributed), network_health was 0
+// and average_reputation read a recorded metric nothing writes.
+func TestSystemMetricsReadSeededState(t *testing.T) {
+	app := bootstrapApp(t)
+	ctx := context.Background()
+
+	seedRegistryNode(t, app, "val_acceptance000000000000000000000000000", "online", 10)
+	seedRegistryNode(t, app, "val_acceptance000000000000000000000000001", "online", 45)
+	seedRegistryNode(t, app, "val_acceptance000000000000000000000000002", "online", 80)
+	seedDistributedReward(t, app, "dist_acceptance", "val_acceptance000000000000000000000000000", 10_100_000)
+	seedOpenStake(t, app, "stake_acceptance", "val_acceptance000000000000000000000000000", 100_000_000)
+
+	c := NewCollector(app, DefaultCollectorConfig())
+
+	system, err := c.GetSystemMetrics(ctx)
+	if err != nil {
+		t.Fatalf("GetSystemMetrics: %v", err)
+	}
+	if system.ActiveNodes != 3 {
+		t.Errorf("active_nodes = %d, want 3 from the registry rows", system.ActiveNodes)
+	}
+	if system.TotalRewardsIssued != 10.1 {
+		t.Errorf("total_rewards_issued = %v, want 10.1 AEV from 10100000 base units", system.TotalRewardsIssued)
+	}
+	if system.ActiveStakes != 1 {
+		t.Errorf("active_stakes = %d, want 1", system.ActiveStakes)
+	}
+
+	network, err := c.GetNetworkMetrics(ctx)
+	if err != nil {
+		t.Fatalf("GetNetworkMetrics: %v", err)
+	}
+	if network.TotalNodes != 3 || network.OnlineNodes != 3 {
+		t.Errorf("total_nodes = %d, online_nodes = %d, want 3 and 3", network.TotalNodes, network.OnlineNodes)
+	}
+	if network.NetworkHealth != 100 {
+		t.Errorf("network_health = %v, want 100 when every registered node is online", network.NetworkHealth)
+	}
+	if network.AverageReputation != 45 {
+		t.Errorf("average_reputation = %v, want 45 from the three registry rows", network.AverageReputation)
+	}
+
+	rewards, err := c.GetRewardMetrics(ctx)
+	if err != nil {
+		t.Fatalf("GetRewardMetrics: %v", err)
+	}
+	if rewards.TotalRewardsDistributed != 10.1 {
+		t.Errorf("total_rewards_distributed = %v, want 10.1 AEV", rewards.TotalRewardsDistributed)
+	}
+	if rewards.PendingRewards != 0 {
+		t.Errorf("pending_rewards = %v, want 0 when every row is confirmed", rewards.PendingRewards)
+	}
+	if rewards.AverageRewardAmount != 10.1 {
+		t.Errorf("average_reward_amount = %v, want 10.1 over 1 distributed row", rewards.AverageRewardAmount)
+	}
+	if rewards.TotalStaked != 100 {
+		t.Errorf("total_staked = %v, want 100 AEV from 100000000 base units", rewards.TotalStaked)
+	}
+}
+
 // TestRecordedMetricIsReadBack: a metric recorded through the collector is
 // returned by the collector. Before unit B this read 0.0 for a row that was
 // stored, because getMetricValue returned a constant.

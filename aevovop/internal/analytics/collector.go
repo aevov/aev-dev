@@ -97,49 +97,44 @@ func (c *Collector) GetSystemMetrics(ctx context.Context) (*SystemMetrics, error
 		LastUpdated: time.Now(),
 	}
 
-	// Total requests
+	// No code in the node counts an API request or times one, so these five read
+	// the recorded metrics and stay 0 until something records them.
 	totalRequests, _ := c.getMetricValue(ctx, "requests_total", CategorySystem, AggregationSum)
 	metrics.TotalRequests = int64(totalRequests)
 
-	// Successful requests
 	successRequests, _ := c.getMetricValue(ctx, "requests_success", CategorySystem, AggregationSum)
 	metrics.SuccessfulRequests = int64(successRequests)
 
-	// Failed requests
 	metrics.FailedRequests = metrics.TotalRequests - metrics.SuccessfulRequests
 
-	// Average latency
 	avgLatency, _ := c.getMetricValue(ctx, "request_latency", CategorySystem, AggregationAvg)
 	metrics.AverageLatency = avgLatency
 
-	// Requests per second (last minute)
 	rps, _ := c.getRecentRate(ctx, "requests_total", CategorySystem, 60)
 	metrics.RequestsPerSecond = rps
 
-	// Active nodes
 	activeNodes, _ := c.getNodeCount(ctx, "online")
 	metrics.ActiveNodes = activeNodes
 
-	// Storage stats
-	totalStorage, _ := c.getMetricValue(ctx, "storage_total", CategoryStorage, AggregationSum)
+	// Bytes the chunk manager wrote. used_storage has no counterpart: the chunk
+	// collection holds one row per chunk and no used-against-total split.
+	totalStorage, _ := c.sumFloatColumn("storage_chunks", "", "", nil, "size_bytes")
 	metrics.TotalStorage = int64(totalStorage)
 
 	usedStorage, _ := c.getMetricValue(ctx, "storage_used", CategoryStorage, AggregationSum)
 	metrics.UsedStorage = int64(usedStorage)
 
-	// Rewards
-	totalRewards, _ := c.getMetricValue(ctx, "rewards_issued", CategoryReward, AggregationSum)
+	// Rewards the distributor confirmed, in AEV.
+	totalRewards, _ := c.sumBaseUnitsColumn("reward_distributions", "distributed_at != ''", "", nil, "amount")
 	metrics.TotalRewardsIssued = totalRewards
 
-	// Staking
 	activeStakes, _ := c.getStakeCount(ctx, false)
 	metrics.ActiveStakes = activeStakes
 
-	// Consensus
-	consensusRounds, _ := c.getMetricValue(ctx, "consensus_rounds", CategoryConsensus, AggregationCount)
+	// One row per round the consensus engine recorded.
+	consensusRounds, _ := c.countRows("consensus_validations", "", "", nil)
 	metrics.ConsensusRoundsTotal = int64(consensusRounds)
 
-	// Uptime (percentage of successful health checks)
 	uptime, _ := c.calculateUptime(ctx)
 	metrics.Uptime = uptime
 
@@ -242,19 +237,24 @@ func (c *Collector) GetDashboardData(ctx context.Context) (*DashboardData, error
 func (c *Collector) GetConsensusMetrics(ctx context.Context) (*ConsensusMetrics, error) {
 	metrics := &ConsensusMetrics{}
 
-	totalRounds, _ := c.getMetricValue(ctx, "consensus_rounds_total", CategoryConsensus, AggregationCount)
+	totalRounds, _ := c.countRows("consensus_validations", "", "", nil)
 	metrics.TotalRounds = int64(totalRounds)
 
-	completedRounds, _ := c.getMetricValue(ctx, "consensus_rounds_completed", CategoryConsensus, AggregationSum)
+	completedRounds, _ := c.countRows("consensus_validations", "validation_result = {:result}", "",
+		map[string]interface{}{"result": "approved"})
 	metrics.CompletedRounds = int64(completedRounds)
 
-	failedRounds, _ := c.getMetricValue(ctx, "consensus_rounds_failed", CategoryConsensus, AggregationSum)
+	failedRounds, _ := c.countRows("consensus_validations", "validation_result = {:result}", "",
+		map[string]interface{}{"result": "rejected"})
 	metrics.FailedRounds = int64(failedRounds)
 
+	// No code times a round, so this one reads the recorded metrics.
 	avgRoundTime, _ := c.getMetricValue(ctx, "consensus_round_time", CategoryConsensus, AggregationAvg)
 	metrics.AverageRoundTime = avgRoundTime
 
-	avgVotes, _ := c.getMetricValue(ctx, "consensus_votes", CategoryConsensus, AggregationAvg)
+	// The consensus_round column holds how many votes the round carried, not a
+	// round index, so averaging it gives the average votes per round.
+	avgVotes, _ := c.avgFloatColumn("consensus_validations", "", "", nil, "consensus_round")
 	metrics.AverageVotes = avgVotes
 
 	if metrics.TotalRounds > 0 {
@@ -273,19 +273,21 @@ func (c *Collector) GetStorageMetrics(ctx context.Context) (*StorageMetrics, err
 		ProviderStats: make(map[string]float64),
 	}
 
-	totalChunks, _ := c.getMetricValue(ctx, "storage_chunks_total", CategoryStorage, AggregationCount)
+	totalChunks, _ := c.countRows("storage_chunks", "", "", nil)
 	metrics.TotalChunks = int64(totalChunks)
 
-	totalSize, _ := c.getMetricValue(ctx, "storage_size_total", CategoryStorage, AggregationSum)
+	totalSize, _ := c.sumFloatColumn("storage_chunks", "", "", nil, "size_bytes")
 	metrics.TotalSize = int64(totalSize)
 
 	if metrics.TotalChunks > 0 {
 		metrics.AverageChunkSize = float64(metrics.TotalSize) / float64(metrics.TotalChunks)
 	}
 
-	replicationFactor, _ := c.getMetricValue(ctx, "storage_replication_factor", CategoryStorage, AggregationAvg)
+	replicationFactor, _ := c.avgFloatColumn("storage_chunks", "", "", nil, "redundancy_factor")
 	metrics.ReplicationFactor = replicationFactor
 
+	// No code counts a failed upload or a failed download, so these two read the
+	// recorded metrics.
 	failedUploads, _ := c.getMetricValue(ctx, "storage_uploads_failed", CategoryStorage, AggregationSum)
 	metrics.FailedUploads = int64(failedUploads)
 
@@ -301,28 +303,29 @@ func (c *Collector) GetRewardMetrics(ctx context.Context) (*RewardMetrics, error
 		RewardsByType: make(map[string]float64),
 	}
 
-	totalIssued, _ := c.getMetricValue(ctx, "rewards_issued", CategoryReward, AggregationSum)
+	// Every reward row the calculator wrote, and the subset the distributor
+	// confirmed. Both in AEV, because the stored rows hold base units.
+	totalIssued, _ := c.sumBaseUnitsColumn("reward_distributions", "", "", nil, "amount")
 	metrics.TotalRewardsIssued = totalIssued
 
-	totalDistributed, _ := c.getMetricValue(ctx, "rewards_distributed", CategoryReward, AggregationSum)
+	totalDistributed, _ := c.sumBaseUnitsColumn("reward_distributions", "distributed_at != ''", "", nil, "amount")
 	metrics.TotalRewardsDistributed = totalDistributed
 
 	metrics.PendingRewards = totalIssued - totalDistributed
 
-	if totalDistributed > 0 {
-		rewardCount, _ := c.getMetricValue(ctx, "rewards_count", CategoryReward, AggregationCount)
-		if rewardCount > 0 {
-			metrics.AverageRewardAmount = totalDistributed / rewardCount
-		}
+	distributedCount, _ := c.countRows("reward_distributions", "distributed_at != ''", "", nil)
+	if totalDistributed > 0 && distributedCount > 0 {
+		metrics.AverageRewardAmount = totalDistributed / float64(distributedCount)
 	}
 
-	totalStaked, _ := c.getMetricValue(ctx, "stakes_total", CategoryReward, AggregationSum)
+	// The same set of open stakes getStakeCount counts.
+	totalStaked, _ := c.sumBaseUnitsColumn("stakes", "unstaked_at = ''", "", nil, "amount")
 	metrics.TotalStaked = totalStaked
 
-	totalSlashed, _ := c.getMetricValue(ctx, "stakes_slashed", CategoryReward, AggregationSum)
+	totalSlashed, _ := c.sumBaseUnitsColumn("stakes", "slashed = true", "", nil, "slash_amount")
 	metrics.TotalSlashed = totalSlashed
 
-	transactionCount, _ := c.getMetricValue(ctx, "transactions_total", CategoryReward, AggregationCount)
+	transactionCount, _ := c.countRows("transactions", "", "", nil)
 	metrics.TransactionCount = int64(transactionCount)
 
 	return metrics, nil
@@ -346,7 +349,7 @@ func (c *Collector) GetNetworkMetrics(ctx context.Context) (*NetworkMetrics, err
 	suspendedNodes, _ := c.getNodeCount(ctx, "suspended")
 	metrics.SuspendedNodes = suspendedNodes
 
-	avgReputation, _ := c.getMetricValue(ctx, "node_reputation", CategoryNetwork, AggregationAvg)
+	avgReputation, _ := c.avgFloatColumn("neurosymbolic_nodes", "", "", nil, "reputation_score")
 	metrics.AverageReputation = avgReputation
 
 	if metrics.TotalNodes > 0 {
@@ -369,20 +372,24 @@ func (c *Collector) GetNetworkMetrics(ctx context.Context) (*NetworkMetrics, err
 func (c *Collector) GetInferenceMetrics(ctx context.Context) (*InferenceMetrics, error) {
 	metrics := &InferenceMetrics{}
 
-	totalSessions, _ := c.getMetricValue(ctx, "inference_sessions_total", CategoryInference, AggregationCount)
+	totalSessions, _ := c.countRows("inference_sessions", "", "", nil)
 	metrics.TotalSessions = int64(totalSessions)
 
+	// inference_sessions carries no status column, so completion and failure are
+	// not recorded. The subtraction that used to follow them is removed rather
+	// than kept at zero: with a real session count it would report every session
+	// as failed.
 	completedSessions, _ := c.getMetricValue(ctx, "inference_sessions_completed", CategoryInference, AggregationSum)
 	metrics.CompletedSessions = int64(completedSessions)
 
-	metrics.FailedSessions = metrics.TotalSessions - metrics.CompletedSessions
-
-	avgLatency, _ := c.getMetricValue(ctx, "inference_latency", CategoryInference, AggregationAvg)
+	avgLatency, _ := c.avgFloatColumn("inference_sessions", "", "", nil, "execution_time_ms")
 	metrics.AverageLatency = avgLatency
 
-	avgConfidence, _ := c.getMetricValue(ctx, "inference_confidence", CategoryInference, AggregationAvg)
+	avgConfidence, _ := c.avgFloatColumn("inference_sessions", "", "", nil, "confidence_score")
 	metrics.AverageConfidence = avgConfidence
 
+	// No column stores a token count or a model set, so these two read the
+	// recorded metrics.
 	totalTokens, _ := c.getMetricValue(ctx, "inference_tokens", CategoryInference, AggregationSum)
 	metrics.TotalTokensProcessed = int64(totalTokens)
 
@@ -398,17 +405,20 @@ func (c *Collector) GetPatternMetrics(ctx context.Context) (*PatternMetrics, err
 		PatternsByCategory: make(map[string]int64),
 	}
 
-	totalPatterns, _ := c.getMetricValue(ctx, "patterns_total", CategoryPattern, AggregationCount)
+	totalPatterns, _ := c.countRows("patterns", "", "", nil)
 	metrics.TotalPatterns = int64(totalPatterns)
 
+	avgQuality, _ := c.avgFloatColumn("patterns", "", "", nil, "quality_score")
+	metrics.AverageQuality = avgQuality
+
+	// The pattern collection holds no validated, rejected or compression-size
+	// column, so these three read the recorded metrics and stay 0 until something
+	// records them.
 	validatedPatterns, _ := c.getMetricValue(ctx, "patterns_validated", CategoryPattern, AggregationSum)
 	metrics.ValidatedPatterns = int64(validatedPatterns)
 
 	rejectedPatterns, _ := c.getMetricValue(ctx, "patterns_rejected", CategoryPattern, AggregationSum)
 	metrics.RejectedPatterns = int64(rejectedPatterns)
-
-	avgQuality, _ := c.getMetricValue(ctx, "pattern_quality", CategoryPattern, AggregationAvg)
-	metrics.AverageQuality = avgQuality
 
 	compressionRatio, _ := c.getMetricValue(ctx, "pattern_compression_ratio", CategoryPattern, AggregationAvg)
 	metrics.CompressionRatio = compressionRatio
@@ -451,10 +461,93 @@ func (c *Collector) generateMetricID(metric *Metric) string {
 	return "metric_" + hex.EncodeToString(hash[:])[:16]
 }
 
-// maxMetricRows bounds one metric query. system_analytics is written only by
-// POST /analytics/record, so a read that needs more rows than this is a bound
-// to record, not a case the running node reaches.
-const maxMetricRows = 10000
+// maxReadRows bounds one collection read. Both system_analytics, which only
+// POST /analytics/record writes, and the state collections are read whole, so a
+// read that needs more rows than this is a bound to record rather than a case
+// the running node reaches.
+const maxReadRows = 10000
+
+// readRows reads the rows of one collection matching a filter and a sort. An
+// empty filter is replaced with one that holds for every row, because the DAO
+// refuses an empty filter expression.
+func (c *Collector) readRows(collection, filter, sort string, params map[string]interface{}) ([]*models.Record, error) {
+	if filter == "" {
+		filter = "id != ''"
+	}
+
+	records, err := c.app.Dao().FindRecordsByFilter(collection, filter, sort, maxReadRows, 0, params)
+	if err != nil {
+		return nil, fmt.Errorf("reading %s: %w", collection, err)
+	}
+
+	return records, nil
+}
+
+// countRows counts the rows of one collection matching a filter.
+func (c *Collector) countRows(collection, filter, sort string, params map[string]interface{}) (int, error) {
+	records, err := c.readRows(collection, filter, sort, params)
+	if err != nil {
+		return 0, err
+	}
+
+	return len(records), nil
+}
+
+// sumFloatColumn sums a numeric column over the matching rows.
+func (c *Collector) sumFloatColumn(collection, filter, sort string, params map[string]interface{}, column string) (float64, error) {
+	records, err := c.readRows(collection, filter, sort, params)
+	if err != nil {
+		return 0, err
+	}
+
+	total := 0.0
+	for _, record := range records {
+		total += record.GetFloat(column)
+	}
+
+	return total, nil
+}
+
+// avgFloatColumn averages a numeric column over the matching rows, and reads 0
+// when no row matches.
+func (c *Collector) avgFloatColumn(collection, filter, sort string, params map[string]interface{}, column string) (float64, error) {
+	records, err := c.readRows(collection, filter, sort, params)
+	if err != nil {
+		return 0, err
+	}
+
+	if len(records) == 0 {
+		return 0, nil
+	}
+
+	total := 0.0
+	for _, record := range records {
+		total += record.GetFloat(column)
+	}
+
+	return total / float64(len(records)), nil
+}
+
+// sumBaseUnitsColumn sums a column the money runtime stores in base units and
+// returns the result in AEV, because the analytics types carry AEV while the
+// stored rows hold base units.
+func (c *Collector) sumBaseUnitsColumn(collection, filter, sort string, params map[string]interface{}, column string) (float64, error) {
+	records, err := c.readRows(collection, filter, sort, params)
+	if err != nil {
+		return 0, err
+	}
+
+	total := int64(0)
+	for _, record := range records {
+		value, err := rewards.RecordInt64(record, column)
+		if err != nil {
+			return 0, err
+		}
+		total += value
+	}
+
+	return float64(total) / float64(rewards.BaseUnitsPerAEV), nil
+}
 
 // getMetricRecords reads the stored rows for one metric name and category,
 // optionally restricted to rows at or after since.
@@ -472,12 +565,7 @@ func (c *Collector) getMetricRecords(ctx context.Context, name string, category 
 		params["since"] = since.UTC().Format(types.DefaultDateLayout)
 	}
 
-	records, err := c.app.Dao().FindRecordsByFilter("system_analytics", filter, "", maxMetricRows, 0, params)
-	if err != nil {
-		return nil, fmt.Errorf("reading metric %s: %w", name, err)
-	}
-
-	return records, nil
+	return c.readRows("system_analytics", filter, "", params)
 }
 
 // metricValues extracts the stored value of each row.
@@ -553,36 +641,24 @@ func (c *Collector) getRecentRate(ctx context.Context, name string, category Met
 }
 
 func (c *Collector) getNodeCount(ctx context.Context, status string) (int, error) {
-	// The DAO refuses an empty filter expression, so counting every row
-	// carries a predicate that holds for all of them.
-	filter := "id != ''"
+	filter := ""
 	params := map[string]interface{}{}
 
 	if status != "" {
-		filter = "id != '' && status = {:status}"
+		filter = "status = {:status}"
 		params["status"] = status
 	}
 
-	records, err := c.app.Dao().FindRecordsByFilter("neurosymbolic_nodes", filter, "", 10000, 0, params)
-	if err != nil {
-		return 0, err
-	}
-
-	return len(records), nil
+	return c.countRows("neurosymbolic_nodes", filter, "", params)
 }
 
 func (c *Collector) getStakeCount(ctx context.Context, includeUnstaked bool) (int, error) {
 	filter := "unstaked_at = ''"
 	if includeUnstaked {
-		filter = "id != ''"
+		filter = ""
 	}
 
-	records, err := c.app.Dao().FindRecordsByFilter("stakes", filter, "", 10000, 0)
-	if err != nil {
-		return 0, err
-	}
-
-	return len(records), nil
+	return c.countRows("stakes", filter, "", nil)
 }
 
 func (c *Collector) calculateUptime(ctx context.Context) (float64, error) {
@@ -596,43 +672,23 @@ func (c *Collector) calculateNodeUptime(ctx context.Context, nodeID string) (flo
 }
 
 func (c *Collector) getTotalRewardsForNode(ctx context.Context, nodeID string) (float64, error) {
-	records, err := c.app.Dao().FindRecordsByFilter(
+	return c.sumBaseUnitsColumn(
 		"reward_distributions",
 		"node_id = {:nodeID} && distributed_at != ''",
 		"",
-		10000,
-		0,
 		map[string]interface{}{"nodeID": nodeID},
+		"amount",
 	)
-
-	if err != nil {
-		return 0, err
-	}
-
-	total := int64(0)
-	for _, record := range records {
-		v, err := rewards.RecordInt64(record, "amount")
-		if err != nil {
-			return 0, err
-		}
-		total += v
-	}
-
-	// Analytics aggregates are displayed in AEV; stored rows hold base units.
-	return float64(total) / float64(rewards.BaseUnitsPerAEV), nil
 }
 
 func (c *Collector) getTopNodes(ctx context.Context, limit int) ([]*NodeMetrics, error) {
-	records, err := c.app.Dao().FindRecordsByFilter(
-		"neurosymbolic_nodes",
-		"id != ''",
-		"-reputation_score",
-		limit,
-		0,
-	)
-
+	records, err := c.readRows("neurosymbolic_nodes", "", "-reputation_score", nil)
 	if err != nil {
 		return nil, err
+	}
+
+	if limit > 0 && len(records) > limit {
+		records = records[:limit]
 	}
 
 	nodes := make([]*NodeMetrics, 0, len(records))
