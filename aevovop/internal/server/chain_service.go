@@ -4,6 +4,8 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
+	"fmt"
 	"os"
 	"strings"
 	"time"
@@ -91,8 +93,60 @@ func envOr(key, fallback string) string {
 	return fallback
 }
 
+// sharedIdentityError reports the first environment variable a node that names
+// peers has not set to a usable value. A solo node keeps the local defaults
+// above because it has no peer to agree with. A node that names peers builds a
+// chain whose genesis hash commits to AEVQOIN_GENESIS_TIME and gossips under
+// AEVQOIN_MASTER_KEY, so a value this process invents instead of reading builds
+// a chain no other node can join: two machines started apart carry different
+// height-0 hashes, and a key generated per start cannot decrypt a peer's frames.
+// A value that is set but unusable is refused here rather than replaced by the
+// default, because the replacement is the divergence this guard exists to stop.
+func sharedIdentityError() error {
+	if strings.TrimSpace(os.Getenv("AEVQOIN_PEERS")) == "" {
+		return nil
+	}
+
+	genesis := strings.TrimSpace(os.Getenv("AEVQOIN_GENESIS_TIME"))
+	if genesis == "" {
+		return errors.New("AEVQOIN_GENESIS_TIME is required when AEVQOIN_PEERS is set: the genesis hash commits to it, so two machines started apart build incompatible chains")
+	}
+	if _, err := time.Parse(time.RFC3339, genesis); err != nil {
+		return fmt.Errorf("AEVQOIN_GENESIS_TIME %q is not RFC3339: %w", genesis, err)
+	}
+
+	keyHex := strings.TrimSpace(os.Getenv("AEVQOIN_MASTER_KEY"))
+	if keyHex == "" {
+		return errors.New("AEVQOIN_MASTER_KEY is required when AEVQOIN_PEERS is set: a key generated per start cannot decrypt a peer's gossip")
+	}
+	key, err := hex.DecodeString(keyHex)
+	if err != nil {
+		return fmt.Errorf("AEVQOIN_MASTER_KEY is not hex: %w", err)
+	}
+	if len(key) < 32 {
+		return fmt.Errorf("AEVQOIN_MASTER_KEY is %d bytes, want at least 32", len(key))
+	}
+
+	if strings.TrimSpace(os.Getenv("AEVQOIN_NODE_ID")) == "" {
+		return errors.New("AEVQOIN_NODE_ID is required when AEVQOIN_PEERS is set: hello messages carry it and two nodes sharing one id cannot tell their own from a peer's")
+	}
+
+	producer := strings.TrimSpace(os.Getenv("AEVQOIN_PRODUCER_ADDRESS"))
+	if producer == "" {
+		return errors.New("AEVQOIN_PRODUCER_ADDRESS is required when AEVQOIN_PEERS is set: blocks carry it and a generated address is not the wallet the validator stake belongs to")
+	}
+	if err := chain.ValidateProducerAddress(producer); err != nil {
+		return fmt.Errorf("AEVQOIN_PRODUCER_ADDRESS %q: %w", producer, err)
+	}
+
+	return nil
+}
+
 // NewChainService builds the node from the environment without listening.
 func NewChainService() (*ChainService, error) {
+	if err := sharedIdentityError(); err != nil {
+		return nil, err
+	}
 	cfg := chainServiceEnv()
 	node, err := p2p.NewNode(cfg)
 	if err != nil {
