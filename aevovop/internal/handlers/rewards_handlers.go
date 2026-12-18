@@ -175,6 +175,24 @@ func (h *RewardsHandlers) Transfer(c echo.Context) error {
 	return c.JSON(http.StatusOK, tx)
 }
 
+// TransferSigned broadcasts a wallet-signed transfer: the sender's BIP-340
+// key authorizes the transfer, the node verifies the key derives to the
+// sender address and the signature covers the transfer fields, then executes
+// it. A replayed nonce, a tampered field or a mismatched key is refused.
+func (h *RewardsHandlers) TransferSigned(c echo.Context) error {
+	var req rewards.WalletTransferRequest
+	if err := c.Bind(&req); err != nil {
+		return apis.NewBadRequestError("Invalid request", err)
+	}
+
+	tx, err := h.transactionManager.SubmitWalletTransfer(c.Request().Context(), &req)
+	if err != nil {
+		return apis.NewBadRequestError("Rejected transfer", err)
+	}
+
+	return c.JSON(http.StatusOK, tx)
+}
+
 // GetTransaction retrieves a transaction by ID
 func (h *RewardsHandlers) GetTransaction(c echo.Context) error {
 	transactionID := c.PathParam("id")
@@ -299,8 +317,8 @@ func (h *RewardsHandlers) SlashStake(c echo.Context) error {
 	}
 
 	return c.JSON(http.StatusOK, map[string]interface{}{
-		"message": "Stake slashed successfully",
-		"stake_id": stakeID,
+		"message":       "Stake slashed successfully",
+		"stake_id":      stakeID,
 		"slash_percent": req.SlashPercent,
 	})
 }

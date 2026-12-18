@@ -87,6 +87,7 @@ type Wallet struct {
 	StakedBalance  int64     `json:"staked_balance"`
 	Currency       string    `json:"currency"` // AEV
 	PublicKey      string    `json:"public_key"`
+	LastNonce      int64     `json:"last_nonce"` // last accepted wallet-transfer nonce, replay defense
 	CreatedAt      time.Time `json:"created_at"`
 	LastActivityAt time.Time `json:"last_activity_at"`
 }

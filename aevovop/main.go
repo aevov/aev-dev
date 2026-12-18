@@ -3,7 +3,7 @@ package main
 import (
 	"log"
 
-	"github.com/aevov/aevovop/internal/handlers"
+	"github.com/aevov/aevovop/internal/server"
 	_ "github.com/aevov/aevovop/migrations"
 	"github.com/labstack/echo/v5"
 	"github.com/pocketbase/pocketbase"
@@ -35,115 +35,11 @@ func main() {
 
 	// Register custom routes
 	app.OnBeforeServe().Add(func(e *core.ServeEvent) error {
-		return registerCustomRoutes(app, e)
+		return server.RegisterCustomRoutes(app, e)
 	})
 
 	// Start the application
 	if err := app.Start(); err != nil {
 		log.Fatal(err)
 	}
-}
-
-func registerCustomRoutes(app *pocketbase.PocketBase, e *core.ServeEvent) error {
-	// Initialize handlers
-	patternHandlers := handlers.NewPatternHandlers(app)
-	inferenceHandlers := handlers.NewInferenceHandlers(app)
-	storageHandlers := handlers.NewStorageHandlers(app)
-	consensusHandlers := handlers.NewConsensusHandlers(app)
-	networkHandlers := handlers.NewNetworkHandlers(app)
-	rewardsHandlers := handlers.NewRewardsHandlers(app)
-	analyticsHandlers := handlers.NewAnalyticsHandlers(app)
-	modelHandlers := handlers.NewModelHandlers(app)
-	securityHandlers := handlers.NewSecurityHandlers(app)
-
-	// API group for custom AevovOP endpoints
-	api := e.Router.Group("/api/aevovop")
-
-	// Pattern endpoints
-	api.POST("/patterns/extract", patternHandlers.Extract)
-	api.POST("/patterns/validate", patternHandlers.Validate)
-	api.POST("/patterns/compress", patternHandlers.Compress)
-	api.GET("/patterns/search", patternHandlers.Search)
-
-	// Inference endpoints
-	api.POST("/inference/execute", inferenceHandlers.Execute)
-	api.POST("/inference/stream", inferenceHandlers.Stream)
-	api.GET("/inference/sessions/:id", inferenceHandlers.GetSession)
-	api.GET("/inference/sessions/:id/reasoning", inferenceHandlers.GetReasoning)
-
-	// Model endpoints
-	api.POST("/models/compile", modelHandlers.Compile)
-	api.POST("/models/evolve", modelHandlers.Evolve)
-	api.GET("/models/:id/download", modelHandlers.Download)
-	api.GET("/models/:id/metadata", modelHandlers.GetMetadata)
-
-	// Consensus endpoints
-	api.POST("/consensus/initiate", consensusHandlers.InitiateConsensus)
-	api.GET("/consensus/rounds/:id", consensusHandlers.GetConsensusRound)
-	api.POST("/consensus/vote", consensusHandlers.SubmitVote)
-
-	// Storage endpoints
-	api.POST("/storage/chunks/upload", storageHandlers.UploadChunk)
-	api.GET("/storage/chunks/:id/download", storageHandlers.DownloadChunk)
-	api.GET("/storage/chunks/:id/verify", storageHandlers.VerifyChunk)
-	api.POST("/storage/sync", storageHandlers.SyncStorage)
-	api.GET("/storage/stats", storageHandlers.GetStorageStats)
-	api.GET("/storage/health", storageHandlers.HealthCheck)
-
-	// Network endpoints
-	api.POST("/network/nodes/register", networkHandlers.RegisterNode)
-	api.POST("/network/nodes/heartbeat", networkHandlers.NodeHeartbeat)
-	api.GET("/network/nodes", networkHandlers.ListNodes)
-	api.GET("/network/health", networkHandlers.GetNetworkHealth)
-
-	// Rewards endpoints
-	api.POST("/rewards/calculate", rewardsHandlers.CalculateReward)
-	api.POST("/rewards/distribute", rewardsHandlers.DistributeRewards)
-	api.POST("/rewards/distribute/auto", rewardsHandlers.AutoDistributeRewards)
-	api.GET("/rewards/history/:nodeID", rewardsHandlers.GetRewardHistory)
-
-	// Wallet endpoints
-	api.POST("/wallets/create", rewardsHandlers.CreateWallet)
-	api.GET("/wallets/:address/balance", rewardsHandlers.GetBalance)
-	api.POST("/wallets/transfer", rewardsHandlers.Transfer)
-	api.GET("/wallets/:address/transactions", rewardsHandlers.GetTransactionHistory)
-
-	// Transaction endpoints
-	api.GET("/transactions/:id", rewardsHandlers.GetTransaction)
-
-	// Staking endpoints
-	api.POST("/stakes/create", rewardsHandlers.CreateStake)
-	api.POST("/stakes/unstake", rewardsHandlers.Unstake)
-	api.GET("/stakes/:id", rewardsHandlers.GetStake)
-	api.GET("/stakes/node/:nodeID", rewardsHandlers.GetStakes)
-	api.POST("/stakes/:id/slash", rewardsHandlers.SlashStake)
-
-	// Analytics endpoints
-	api.GET("/analytics/metrics", analyticsHandlers.GetMetrics)
-	api.GET("/analytics/dashboard", analyticsHandlers.GetDashboard)
-	api.POST("/analytics/query", analyticsHandlers.QueryMetrics)
-	api.GET("/analytics/nodes/:nodeID/metrics", analyticsHandlers.GetNodeMetrics)
-	api.GET("/analytics/nodes/:nodeID/performance", analyticsHandlers.GetNodePerformance)
-	api.GET("/analytics/trends", analyticsHandlers.GetSystemTrends)
-	api.GET("/analytics/top-performers", analyticsHandlers.GetTopPerformers)
-	api.POST("/analytics/compare", analyticsHandlers.GetComparison)
-	api.GET("/analytics/time-series", analyticsHandlers.GetTimeSeries)
-	api.POST("/analytics/record", analyticsHandlers.RecordMetric)
-	api.GET("/analytics/health", analyticsHandlers.GetHealth)
-
-	// Security endpoints
-	api.POST("/security/scan", securityHandlers.ScanSystem)
-	api.GET("/security/scans/:id", securityHandlers.GetScanResult)
-	api.GET("/security/detections", securityHandlers.ListDetections)
-	api.GET("/security/detections/:id", securityHandlers.GetDetection)
-	api.POST("/security/detections/:id/resolve", securityHandlers.ResolveDetection)
-	api.GET("/security/metrics", securityHandlers.GetSecurityMetrics)
-	api.GET("/security/quarantine", securityHandlers.GetQuarantineItems)
-	api.POST("/security/quarantine/:id/restore", securityHandlers.RestoreQuarantineItem)
-	api.DELETE("/security/quarantine/:id", securityHandlers.DeleteQuarantineItem)
-	api.GET("/security/policy/:id", securityHandlers.GetSecurityPolicy)
-	api.POST("/security/policy", securityHandlers.UpdateSecurityPolicy)
-	api.POST("/security/scan/process/:pid", securityHandlers.ScanProcess)
-
-	return nil
 }

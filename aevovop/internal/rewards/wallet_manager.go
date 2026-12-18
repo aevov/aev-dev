@@ -4,9 +4,12 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
+	"strconv"
 	"time"
 
+	"github.com/aevov/aevovop/internal/walletstore"
 	"github.com/pocketbase/pocketbase"
 	"github.com/pocketbase/pocketbase/models"
 )
@@ -50,6 +53,7 @@ func (wm *WalletManager) CreateWallet(ctx context.Context, nodeID, publicKey str
 	record.Set("staked_balance", int64(0))
 	record.Set("currency", "AEV")
 	record.Set("public_key", publicKey)
+	record.Set("last_nonce", "")
 
 	if err := wm.app.Dao().SaveRecord(record); err != nil {
 		return nil, fmt.Errorf("failed to save wallet: %w", err)
@@ -312,8 +316,7 @@ func (wm *WalletManager) GetTransactionHistory(ctx context.Context, address stri
 
 // generateAddress generates a wallet address from public key
 func (wm *WalletManager) generateAddress(publicKey string) string {
-	hash := sha256.Sum256([]byte(publicKey))
-	return "AEV" + hex.EncodeToString(hash[:])[:40]
+	return walletstore.DeriveAddress(publicKey)
 }
 
 // generateWalletID generates a unique wallet ID
@@ -333,9 +336,46 @@ func (wm *WalletManager) recordToWallet(record *models.Record) *Wallet {
 		StakedBalance:  MustRecordInt64(record, "staked_balance"),
 		Currency:       record.GetString("currency"),
 		PublicKey:      record.GetString("public_key"),
+		LastNonce:      recordLastNonce(record),
 		CreatedAt:      record.GetDateTime("created").Time(),
 		LastActivityAt: record.GetDateTime("last_activity_at").Time(),
 	}
+}
+
+// recordLastNonce reads the last accepted wallet-transfer nonce. The column
+// is decimal text (a number column would round nanosecond-scale nonces). A
+// wallet created before migration 1700000007 has no value; it behaves as if
+// no nonce was ever accepted.
+func recordLastNonce(record *models.Record) int64 {
+	s := record.GetString("last_nonce")
+	if s == "" {
+		return 0
+	}
+	nonce, err := strconv.ParseInt(s, 10, 64)
+	if err != nil {
+		return 0
+	}
+	return nonce
+}
+
+// UpdateLastNonce records the highest nonce accepted for a wallet so a
+// replayed transfer request cannot reuse it.
+func (wm *WalletManager) UpdateLastNonce(ctx context.Context, address string, nonce int64) error {
+	record, err := wm.app.Dao().FindFirstRecordByFilter(
+		"wallets",
+		"address = {:address}",
+		map[string]interface{}{"address": address},
+	)
+	if err != nil {
+		return fmt.Errorf("wallet not found: %w", err)
+	}
+
+	if nonce > recordLastNonce(record) {
+		record.Set("last_nonce", strconv.FormatInt(nonce, 10))
+		record.Set("last_activity_at", time.Now())
+		return wm.app.Dao().SaveRecord(record)
+	}
+	return nil
 }
 
 // recordToTransaction converts a database record to a Transaction
@@ -353,12 +393,22 @@ func (wm *WalletManager) recordToTransaction(record *models.Record) *Transaction
 		Fee:         MustRecordInt64(record, "fee"),
 		CreatedAt:   record.GetDateTime("created").Time(),
 		FailReason:  record.GetString("fail_reason"),
+		Signature:   record.GetString("signature"),
+		PublicKey:   record.GetString("public_key"),
 	}
 
 	confirmedAt := record.GetDateTime("confirmed_at")
 	if !confirmedAt.IsZero() {
 		t := confirmedAt.Time()
 		tx.ConfirmedAt = &t
+	}
+
+	metadataStr := record.GetString("metadata")
+	if metadataStr != "" {
+		var metadata map[string]interface{}
+		if err := json.Unmarshal([]byte(metadataStr), &metadata); err == nil {
+			tx.Metadata = metadata
+		}
 	}
 
 	return tx

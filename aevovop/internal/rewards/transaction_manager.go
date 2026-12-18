@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/aevov/aevovop/internal/signing"
+	"github.com/aevov/aevovop/internal/walletstore"
 	"github.com/pocketbase/pocketbase"
 	"github.com/pocketbase/pocketbase/models"
 )
@@ -111,23 +112,36 @@ func (tm *TransactionManager) CreateTransaction(ctx context.Context, txType Tran
 }
 
 // verifyTransactionSignature checks the stored BIP-340 signature against
-// the canonical digest. A transaction signed under a key other than the
-// configured treasury key is rejected, as is a transaction whose stored
-// fields were edited after signing.
+// the canonical digest for the key that signed: the treasury key signs node
+// transactions (digest over every stored field except the block height); a
+// wallet key signs its own transfers (digest over the transfer fields plus
+// nonce and timestamp, reconstructed from metadata). A signature under any
+// other key, a key that does not derive to the sender address, or stored
+// fields edited after signing are all rejected.
 func (tm *TransactionManager) verifyTransactionSignature(tx *Transaction) error {
-	if tm.treasury == nil {
-		// No treasury key configured: the node runs unsigned and
-		// confirmation proceeds without a signature check, matching the
-		// prototype behavior. Configuring the key makes signing mandatory.
-		return nil
-	}
 	if tx.Signature == "" || tx.PublicKey == "" {
+		// No signature stored: the node runs unsigned and confirmation
+		// proceeds without a signature check, matching the prototype
+		// behavior. Configuring the treasury key makes signing mandatory
+		// for transactions it creates.
+		if tm.treasury == nil {
+			return nil
+		}
 		return fmt.Errorf("transaction %s is unsigned", tx.ID)
 	}
-	if tx.PublicKey != hex.EncodeToString(tm.treasury.Public) {
-		return fmt.Errorf("transaction %s was signed under a different key", tx.ID)
+
+	if tm.treasury != nil && tx.PublicKey == hex.EncodeToString(tm.treasury.Public) {
+		return signing.VerifyHex(tx.PublicKey, txDigest(tx), tx.Signature)
 	}
-	return signing.VerifyHex(tx.PublicKey, txDigest(tx), tx.Signature)
+
+	if walletstore.DeriveAddress(tx.PublicKey) != tx.From {
+		return fmt.Errorf("transaction %s was signed under a key that does not derive to %s", tx.ID, tx.From)
+	}
+	digest, err := walletTxDigestFromTx(tx)
+	if err != nil {
+		return err
+	}
+	return signing.VerifyHex(tx.PublicKey, digest, tx.Signature)
 }
 
 // ConfirmTransaction confirms a pending transaction

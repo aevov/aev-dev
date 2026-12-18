@@ -1,6 +1,8 @@
 package rewards
 
 import (
+	"database/sql"
+	"errors"
 	"fmt"
 	"math"
 	"strconv"
@@ -118,6 +120,27 @@ var amountColumns = map[string][]string{
 	"reward_distributions": {"amount", "base_amount", "bonus_amount"},
 }
 
+// columnExists reports whether a SQLite table carries a column. The
+// converters skip columns that are absent: the migration list names columns
+// by their intended schema, and databases whose collections drifted (for
+// example reward_distributions built with amount_aev) must still migrate
+// instead of failing on "no such column".
+func columnExists(db dbx.Builder, table, column string) (bool, error) {
+	var row struct {
+		Name string
+	}
+	err := db.NewQuery("SELECT name FROM pragma_table_info({:table}) WHERE name = {:column}").
+		Bind(dbx.Params{"table": table, "column": column}).
+		One(&row)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return false, nil
+		}
+		return false, err
+	}
+	return true, nil
+}
+
 // ConvertAmountsToBaseUnits multiplies every amount column by
 // BaseUnitsPerAEV and rounds to the nearest integer, in place. Rows written
 // after this migration hold base units already; multiplying zero rows is a
@@ -126,7 +149,17 @@ func ConvertAmountsToBaseUnits(db dbx.Builder) error {
 	for table, columns := range amountColumns {
 		sets := make([]string, 0, len(columns))
 		for _, col := range columns {
+			ok, err := columnExists(db, table, col)
+			if err != nil {
+				return fmt.Errorf("checking %s.%s: %w", table, col, err)
+			}
+			if !ok {
+				continue
+			}
 			sets = append(sets, fmt.Sprintf("%s = CAST(ROUND(%s * %d) AS INTEGER)", col, col, BaseUnitsPerAEV))
+		}
+		if len(sets) == 0 {
+			continue
 		}
 		stmt := fmt.Sprintf("UPDATE %s SET %s", table, strings.Join(sets, ", "))
 		if _, err := db.NewQuery(stmt).Execute(); err != nil {
@@ -143,7 +176,17 @@ func ConvertAmountsToAEV(db dbx.Builder) error {
 	for table, columns := range amountColumns {
 		sets := make([]string, 0, len(columns))
 		for _, col := range columns {
+			ok, err := columnExists(db, table, col)
+			if err != nil {
+				return fmt.Errorf("checking %s.%s: %w", table, col, err)
+			}
+			if !ok {
+				continue
+			}
 			sets = append(sets, fmt.Sprintf("%s = ROUND(%s / %d.0)", col, col, BaseUnitsPerAEV))
+		}
+		if len(sets) == 0 {
+			continue
 		}
 		stmt := fmt.Sprintf("UPDATE %s SET %s", table, strings.Join(sets, ", "))
 		if _, err := db.NewQuery(stmt).Execute(); err != nil {

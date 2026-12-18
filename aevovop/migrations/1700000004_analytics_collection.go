@@ -95,6 +95,20 @@ func init() {
 			},
 		}
 
+		// A fresh database reaches this migration with system_analytics
+		// already created by 1700000001 under a different schema. Adopt the
+		// existing collection's id so SaveCollection updates it in place
+		// instead of inserting a second row with the same unique name.
+		// A fresh database reaches this migration with system_analytics
+		// already created by 1700000001 under a different schema. Update the
+		// loaded collection in place instead of inserting a second row with
+		// the same unique name (the pattern migrations 1700000006 uses).
+		if existing, findErr := dao.FindCollectionByNameOrId("system_analytics"); findErr == nil {
+			existing.Schema = analyticsCollection.Schema
+			existing.Indexes = analyticsCollection.Indexes
+			return dao.SaveCollection(existing)
+		}
+
 		if err := dao.SaveCollection(analyticsCollection); err != nil {
 			return err
 		}
