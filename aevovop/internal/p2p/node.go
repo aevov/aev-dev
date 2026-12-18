@@ -41,7 +41,36 @@ const (
 	// answer to a peer hello; the cadence is what carries a set that changed
 	// eligibility after the connection was made.
 	validatorSetInterval = 12 * time.Second
+
+	// syncInterval is how often a node asks every connected peer for the blocks
+	// it is missing. A hello asks once, at connection time, and a new block is
+	// pushed to every peer as it is appended, so the cadence is what catches a
+	// block that neither path delivered and what walks a node up a chain longer
+	// than maxSyncBlocks, which one answer cannot carry. One block interval: a
+	// missed push costs at most one interval before the node notices.
+	syncInterval = 6 * time.Second
 )
+
+// BlockConflict is a block a peer offered at a height this node already holds
+// under a different hash. It is the reading that separates two machines that
+// built two chains from one machine that lost a packet: the height and the two
+// hashes are the whole of it, and an operator reads them to see which machine
+// moved.
+type BlockConflict struct {
+	// Height is the height both blocks claim.
+	Height int64
+	// LocalHash is the hash this node holds at that height.
+	LocalHash string
+	// PeerHash is the hash the peer offered at that height.
+	PeerHash string
+}
+
+// Error renders the conflict with both hashes, which is the reading that makes
+// it a named refusal rather than a counter rising.
+func (c BlockConflict) Error() string {
+	return fmt.Sprintf("aevqoin: block conflict at height %d: this node holds %s, the peer offered %s",
+		c.Height, c.LocalHash, c.PeerHash)
+}
 
 // pendingVoteBatch is the set of votes one node holds for a block hash, with
 // the time the oldest held vote arrived.
@@ -112,6 +141,18 @@ type Node struct {
 	ledgerTxQueue []ledgerTxEntry
 
 	nextMsgID atomic.Uint32
+
+	// conflict holds the most recent block a peer offered at a height this node
+	// already holds under a different hash. A node that has never met one reads
+	// nil, which is how a test tells "no conflict" from "a conflict happened".
+	// conflictMu guards it; the chain lock is never held across it.
+	conflict   *BlockConflict
+	conflictMu sync.Mutex
+
+	// genesisChecked records that this node has asked a peer for height 0 once.
+	// The request is what compares two machines' genesis blocks, and asking
+	// again on every interval would re-request a block the node already holds.
+	genesisChecked atomic.Bool
 
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -208,6 +249,9 @@ func (n *Node) Start() error {
 
 	n.wg.Add(1)
 	go n.reportValidatorSet()
+
+	n.wg.Add(1)
+	go n.resyncPeers()
 
 	return nil
 }
@@ -520,7 +564,14 @@ func (n *Node) handleMessage(msg Message, from *aevip.Session) {
 
 	case MsgBlocks:
 		for _, raw := range msg.Blocks {
-			if !n.appendRemoteBlock(raw, from) {
+			ok, err := n.appendRemoteBlock(raw, from)
+			if err != nil {
+				// A conflict at one height ends the run: the rest of the answers
+				// are the same peer's chain, and appending past a height the two
+				// machines disagree on builds on a block this node refuses.
+				return
+			}
+			if !ok {
 				return
 			}
 		}
@@ -537,13 +588,14 @@ func (n *Node) handleMessage(msg Message, from *aevip.Session) {
 }
 
 // appendRemoteBlock validates and appends one wire block, removing its
-// transactions from the mempool on success. It reports whether the block
-// joined the canonical chain.
-func (n *Node) appendRemoteBlock(raw json.RawMessage, from *aevip.Session) bool {
+// transactions from the mempool on success. It reports whether the block joined
+// the canonical chain, and returns the block's conflict as an error when the
+// peer offered a different block at a height this node already holds.
+func (n *Node) appendRemoteBlock(raw json.RawMessage, from *aevip.Session) (bool, error) {
 	var block chain.Block
 	if err := json.Unmarshal(raw, &block); err != nil {
 		n.rejected.Add(1)
-		return false
+		return false, nil
 	}
 
 	// A block from an address the registry does not admit is refused before it
@@ -555,18 +607,46 @@ func (n *Node) appendRemoteBlock(raw json.RawMessage, from *aevip.Session) bool 
 		allowed, err := n.voting.Registry.ProducerAllowed(n.voteContext(), block.ProducerAddress)
 		if err != nil {
 			n.rejected.Add(1)
-			return false
+			return false, nil
 		}
 		if !allowed {
 			n.rejected.Add(1)
 			if chain.VerifyHeader(&block) == nil {
 				n.castVote(block.Hash, -1, chain.VoteReject)
 			}
-			return false
+			return false, nil
 		}
 	}
 
 	n.chainMu.Lock()
+	// A height this node already holds is the one place a peer's block can say
+	// something this node cannot learn from Append: Append refuses it on the
+	// height rule and the node counts a rejection, which does not say whether the
+	// two machines built the same block. When the hashes differ the two chains
+	// diverged at that height, and the conflict names both hashes.
+	if held, ok := n.ch.Get(int64(block.Height)); ok {
+		if held.Hash != block.Hash {
+			conflict := BlockConflict{
+				Height:    int64(block.Height),
+				LocalHash: EncodeBlockHash(held.Hash),
+				PeerHash:  EncodeBlockHash(block.Hash),
+			}
+			n.chainMu.Unlock()
+			n.recordBlockConflict(conflict)
+			return false, conflict
+		}
+		// The stated hash matches a block this node holds. A re-sync asks for a
+		// run of heights and overlaps what the node already has, so this is a
+		// duplicate delivery rather than a failure and is not counted as one. A
+		// block whose content was edited while its stated hash was left alone
+		// fails this verification and falls through to Append, which recomputes
+		// the hash and refuses it.
+		if chain.VerifyHeader(&block) == nil {
+			n.chainMu.Unlock()
+			return true, nil
+		}
+	}
+
 	err := n.ch.Append(&block)
 	if err == nil {
 		for _, h := range block.TxHashes {
@@ -577,7 +657,7 @@ func (n *Node) appendRemoteBlock(raw json.RawMessage, from *aevip.Session) bool 
 
 	if err != nil {
 		n.rejected.Add(1)
-		return false
+		return false, nil
 	}
 
 	n.castVote(block.Hash, block.Height, chain.VoteApprove)
@@ -614,16 +694,39 @@ func (n *Node) appendRemoteBlock(raw json.RawMessage, from *aevip.Session) bool 
 
 	n.relayed.Add(1)
 	n.broadcast(Message{Type: MsgBlock, Block: raw}, from)
-	return true
+	return true, nil
+}
+
+// recordBlockConflict keeps the most recent conflict. A node that has never met
+// one reports none, which is how a caller reads "the two chains agree" without
+// having to compare every height.
+func (n *Node) recordBlockConflict(c BlockConflict) {
+	n.conflictMu.Lock()
+	n.conflict = &c
+	n.conflictMu.Unlock()
+}
+
+// LastBlockConflict reports the most recent block conflict this node recorded and
+// whether one happened at all.
+func (n *Node) LastBlockConflict() (BlockConflict, bool) {
+	n.conflictMu.Lock()
+	defer n.conflictMu.Unlock()
+	if n.conflict == nil {
+		return BlockConflict{}, false
+	}
+	return *n.conflict, true
 }
 
 // answerGetBlocks sends up to maxSyncBlocks blocks starting at fromHeight.
+// Height 0 is served on request: a joining node asks for it to compare its own
+// genesis block with the peer's, and refusing it would leave two machines that
+// were started with different genesis times unable to discover it.
 func (n *Node) answerGetBlocks(fromHeight uint64, to *aevip.Session) {
 	n.chainMu.Lock()
 	defer n.chainMu.Unlock()
 
 	tip := n.ch.Tip().Height
-	if fromHeight < 1 || uint64(tip) < fromHeight {
+	if uint64(tip) < fromHeight {
 		return
 	}
 	end := fromHeight + maxSyncBlocks - 1
@@ -830,6 +933,64 @@ func (n *Node) reportValidatorSet() {
 			}
 			n.broadcast(msg, nil)
 		}
+	}
+}
+
+// resyncPeers asks every connected peer, on a cadence, for the blocks this node
+// is missing. Two paths already deliver a block — a hello asks once at connection
+// time and a new block is pushed to every peer as it is appended — and this is
+// the third: it catches a block neither delivered, and it walks a node up a chain
+// longer than maxSyncBlocks, which one answer cannot carry.
+//
+// The first request a node makes asks for height 0 as well, so two machines that
+// were started with different genesis times discover it on the first pass rather
+// than after building divergent chains on top.
+func (n *Node) resyncPeers() {
+	defer n.wg.Done()
+
+	ticker := time.NewTicker(syncInterval)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-n.ctx.Done():
+			return
+		case <-ticker.C:
+			n.requestMissingBlocks()
+		}
+	}
+}
+
+// requestMissingBlocks sends one MsgGetBlocks to every connected session. It
+// asks from height 0 the first time and from the height after the local tip
+// afterwards; a peer with nothing to send answers with nothing.
+func (n *Node) requestMissingBlocks() {
+	n.peersMu.RLock()
+	sessions := make([]*aevip.Session, 0, len(n.served))
+	for _, sess := range n.served {
+		sessions = append(sessions, sess)
+	}
+	n.peersMu.RUnlock()
+
+	from := uint64(0)
+	if n.genesisChecked.CompareAndSwap(false, true) {
+		// The first pass asks for height 0, which is how two machines started
+		// with different genesis times discover it. Every later pass asks only
+		// for what is past the local tip, so a node that already holds genesis
+		// does not re-request a block it holds.
+		from = 0
+	} else {
+		n.chainMu.Lock()
+		tip := uint64(n.ch.Tip().Height)
+		n.chainMu.Unlock()
+		from = tip + 1
+	}
+
+	for _, sess := range sessions {
+		if sess.State() != aevip.StateConnected {
+			continue
+		}
+		n.sendMessage(sess, Message{Type: MsgGetBlocks, NodeID: n.cfg.NodeID, FromHeight: from})
 	}
 }
 
