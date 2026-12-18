@@ -705,6 +705,47 @@ func (n *Node) UseVoting(v *Voting) error {
 // VotingEnabled reports whether this node casts votes.
 func (n *Node) VotingEnabled() bool { return n.voting != nil }
 
+// SelectedProducer returns the wallet address that must produce the block at
+// height: the address at index (height-1)%len(schedule) of the registry's
+// producer schedule, which orders the eligible validators by reputation
+// descending and validator id. An empty address with a nil error means the
+// producer rule does not apply: the node holds no registry, or no validator is
+// eligible. That is the same reading ProducerAllowed makes, so a node with no
+// eligible validator keeps producing as it did before the schedule existed.
+func (n *Node) SelectedProducer(height int64) (string, error) {
+	if n.voting == nil || n.voting.Registry == nil {
+		return "", nil
+	}
+
+	schedule, err := n.voting.Registry.ProducerSchedule(n.voteContext())
+	if err != nil {
+		return "", fmt.Errorf("producer schedule for height %d: %w", height, err)
+	}
+	if len(schedule) == 0 {
+		return "", nil
+	}
+	// Height 0 is genesis, which NewChain builds and no producer appends.
+	// Without this check the index below is negative and the read panics.
+	if height < 1 {
+		return "", fmt.Errorf("producer schedule is indexed from height 1, got %d", height)
+	}
+	return schedule[(height-1)%int64(len(schedule))], nil
+}
+
+// IsSelectedProducer reports whether this node may produce the block at height.
+// It is true whenever SelectedProducer names no address, so a node with no
+// eligible validator is never declined.
+func (n *Node) IsSelectedProducer(height int64) (bool, error) {
+	address, err := n.SelectedProducer(height)
+	if err != nil {
+		return false, err
+	}
+	if address == "" {
+		return true, nil
+	}
+	return address == n.cfg.ProducerAddress, nil
+}
+
 // voteContext is the context registry reads run under. Before Start the node
 // has no context, so reads fall back to a background one.
 func (n *Node) voteContext() context.Context {

@@ -189,9 +189,9 @@ func (s *ChainService) Start() error {
 	return nil
 }
 
-// produceLoop appends one block every chain interval until stopped. Each
-// block carries the mempool transactions plus whatever the wallet API pushed
-// onto the node's ledger inclusion queue in the meantime.
+// produceLoop applies the producer schedule once per chain interval until
+// stopped. Each block it appends carries the mempool transactions plus whatever
+// the wallet API pushed onto the node's ledger inclusion queue in the meantime.
 func (s *ChainService) produceLoop(ctx context.Context) {
 	defer close(s.done)
 	interval := chain.DefaultConfig().BlockInterval
@@ -202,12 +202,38 @@ func (s *ChainService) produceLoop(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			if _, err := s.node.ProduceBlock(50.0, nil); err != nil {
-				// A failed append does not stop the loop; the next tick retries.
+			if _, err := s.produceOne(); err != nil {
+				// Neither a declined tick nor a failed append stops the loop;
+				// the next tick reads the schedule again.
 				continue
 			}
 		}
 	}
+}
+
+// produceOne decides this tick's block and appends it. It reads the producer
+// schedule for the height after the current tip and appends only when this node
+// holds the address the schedule names for that height. When another validator
+// is selected it returns a nil block and a nil error, having taken nothing from
+// the mempool or the ledger queue, so a declined tick costs a waiting node
+// nothing it can spend twice.
+//
+// A schedule read that fails also appends nothing. Producing without a schedule
+// is what lets two machines build two blocks at one height: Chain.Append then
+// refuses the loser on the height and parent checks, and the chain stalls with
+// one machine ahead of the others.
+func (s *ChainService) produceOne() (*chain.Block, error) {
+	height := s.node.TipHeight() + 1
+
+	selected, err := s.node.IsSelectedProducer(height)
+	if err != nil {
+		return nil, err
+	}
+	if !selected {
+		return nil, nil
+	}
+
+	return s.node.ProduceBlock(50.0, nil)
 }
 
 // Stop ends the producer loop and shuts the node down.

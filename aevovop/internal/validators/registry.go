@@ -170,6 +170,13 @@ func (r *Registry) Standings(ctx context.Context) ([]chain.NodeStanding, error) 
 	if err != nil {
 		return nil, err
 	}
+	return standingsOf(eligible), nil
+}
+
+// standingsOf converts the eligible validators into the standing rows
+// SelectValidators orders. ProducerSchedule reads the same conversion, so the
+// selection order and the producer schedule cannot drift apart.
+func standingsOf(eligible []Validator) []chain.NodeStanding {
 	standings := make([]chain.NodeStanding, 0, len(eligible))
 	for _, v := range eligible {
 		standings = append(standings, chain.NodeStanding{
@@ -178,7 +185,7 @@ func (r *Registry) Standings(ctx context.Context) ([]chain.NodeStanding, error) 
 			Online:     v.Online,
 		})
 	}
-	return standings, nil
+	return standings
 }
 
 // Select returns the validator ids Proof-of-Coherence selects for a height.
@@ -188,6 +195,44 @@ func (r *Registry) Select(ctx context.Context, want int) ([]string, error) {
 		return nil, err
 	}
 	return chain.SelectValidators(standings, want, r.cfg)
+}
+
+// ProducerSchedule returns the wallet addresses of the validators
+// Proof-of-Coherence selects, in selection order: the eligible validators
+// ordered by reputation descending and validator id, the order
+// chain.SelectValidators applies. The address at index (height-1)%len(schedule)
+// produces the block at that height, so every machine holding the same eligible
+// set names the same producer for every height. An empty schedule means no
+// validator is eligible and the producer rule does not apply, which is the same
+// reading ProducerAllowed makes.
+func (r *Registry) ProducerSchedule(ctx context.Context) ([]string, error) {
+	eligible, err := r.Eligible(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if len(eligible) == 0 {
+		return nil, nil
+	}
+
+	addresses := make(map[string]string, len(eligible))
+	for _, v := range eligible {
+		addresses[v.ID] = v.WalletAddress
+	}
+
+	selected, err := chain.SelectValidators(standingsOf(eligible), len(eligible), r.cfg)
+	if err != nil {
+		return nil, err
+	}
+
+	schedule := make([]string, 0, len(selected))
+	for _, id := range selected {
+		address, ok := addresses[id]
+		if !ok {
+			return nil, fmt.Errorf("selected validator %s holds no wallet address in the eligible set", id)
+		}
+		schedule = append(schedule, address)
+	}
+	return schedule, nil
 }
 
 // Quorum returns the number of verified approvals a block needs: the smallest
