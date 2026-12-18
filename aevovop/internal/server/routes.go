@@ -120,6 +120,15 @@ func RegisterCustomRoutes(app *pocketbase.PocketBase, e *core.ServeEvent, chainN
 		}
 	}
 
+	// Validator-set transfer endpoints: the export an operator copies to another
+	// machine and the import that machine runs, so every machine holds the same
+	// eligible set and names the same producer for every height. Neither writes a
+	// keystore file, so both are registered whether or not this node votes. Both
+	// sit under the /validators prefix the token gate already covers.
+	setHandlers := handlers.NewValidatorSetHandlers(app)
+	api.POST("/validators/import", setHandlers.Import)
+	api.GET("/validators/export", setHandlers.Export)
+
 	// Analytics endpoints
 	api.GET("/analytics/metrics", analyticsHandlers.GetMetrics)
 	api.GET("/analytics/dashboard", analyticsHandlers.GetDashboard)

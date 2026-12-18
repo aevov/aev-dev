@@ -320,12 +320,28 @@ and verified on the live node.
 group in `RegisterCustomRoutes`. When env `AEVQOIN_API_TOKEN` is non-empty it
 requires `Authorization: Bearer <token>` (constant-time compare) on the route
 prefixes `wallets/custodial`, `wallets/send`, `wallets/transfer`,
-`wallets/create`, `wallets/dev`, and non-GET `rewards`/`stakes`. Chain reads,
-balance, transaction history, `transactions/:id` and the explorer stay public.
+`wallets/create`, `wallets/dev`, `validators` (every method, both the
+registration route and the `validators/import` and `validators/export` transfer
+routes added with the validator-set convergence work), and non-GET
+`rewards`/`stakes`. Chain reads, balance, transaction history,
+`transactions/:id` and the explorer stay public.
 An unset or empty token leaves the gate off, so local development and the test
 suite are unaffected. Unit tests in `auth_middleware_test.go` cover the off
 case, missing/wrong/bare-token 401s, correct and lowercase-scheme 200s, and
 the public-read pass-throughs.
+
+Recorded, not fixed: the `analytics` prefix is not in `gatedPrefixes`, so
+`POST /api/aevovop/analytics/record` (`internal/server/routes.go:142`) accepts a
+write from anyone who reaches the node. Measured against the live door on
+2026-12-18T21:13:09Z with a body that cannot bind, so no row is written either
+way: `POST /api/aevovop/analytics/record` answers 400
+`{"code":400,"message":"Invalid request.","data":{}}`, which is the handler's
+bind failure and not the gate, while `POST /api/aevovop/wallets/send` on the
+same request answers 401 `{"code":401,"message":"Missing or invalid API
+token.","data":{}}`. The same read found `POST /api/aevovop/validators/import`
+at 404, because the transfer routes were not deployed yet; they sit under a
+gated prefix, so they answer 401 once the build carrying them is on the
+machine.
 
 Frontend: `pb_public/index.html` carries a "Node API token" card (password
 input, Save/Clear); `pb_public/assets/app.js` stores the token in

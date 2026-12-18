@@ -24,6 +24,9 @@ const (
 	MsgBlocks MessageType = "blocks"
 	// MsgVote carries one validator's decision on a named block hash.
 	MsgVote MessageType = "vote"
+	// MsgValidatorSet carries one machine's eligible validator set, so a peer can
+	// compare it with its own before producing.
+	MsgValidatorSet MessageType = "validatorset"
 )
 
 // Message is the gossip wire format. Block payloads are kept as raw JSON so
@@ -44,6 +47,12 @@ type Message struct {
 	// than trusting a stated height.
 	BlockHash string           `json:"block_hash,omitempty"`
 	Vote      *chain.BlockVote `json:"vote,omitempty"`
+	// Validators carries the sender's eligible validator ids on a
+	// MsgValidatorSet report, in the order Registry.Eligible returns them. It has
+	// no omitempty: a machine that reports an empty set is reporting, and dropping
+	// the field would make an empty set indistinguishable from no report at all.
+	// On every other message kind the field is null and carries nothing.
+	Validators []string `json:"validators"`
 }
 
 // EncodeBlockHash renders a block hash for the wire.

@@ -211,18 +211,30 @@ func (s *ChainService) produceLoop(ctx context.Context) {
 	}
 }
 
-// produceOne decides this tick's block and appends it. It reads the producer
-// schedule for the height after the current tip and appends only when this node
-// holds the address the schedule names for that height. When another validator
-// is selected it returns a nil block and a nil error, having taken nothing from
-// the mempool or the ledger queue, so a declined tick costs a waiting node
-// nothing it can spend twice.
+// produceOne decides this tick's block and appends it. It stops when a peer's
+// reported eligible validator set differs from this machine's own, then reads the
+// producer schedule for the height after the current tip and appends only when
+// this node holds the address the schedule names for that height. When another
+// validator is selected it returns a nil block and a nil error, having taken
+// nothing from the mempool or the ledger queue, so a declined tick costs a waiting
+// node nothing it can spend twice.
 //
 // A schedule read that fails also appends nothing. Producing without a schedule
 // is what lets two machines build two blocks at one height: Chain.Append then
 // refuses the loser on the height and parent checks, and the chain stalls with
 // one machine ahead of the others.
 func (s *ChainService) produceOne() (*chain.Block, error) {
+	diverged, err := s.node.ValidatorSetsDiverge()
+	if err != nil {
+		return nil, err
+	}
+	if diverged {
+		// Both disagreeing sides stop here. The sets come back into agreement
+		// through the import endpoint, which is the only write path; an
+		// automatic import of a peer's set would make this check unfireable.
+		return nil, nil
+	}
+
 	height := s.node.TipHeight() + 1
 
 	selected, err := s.node.IsSelectedProducer(height)

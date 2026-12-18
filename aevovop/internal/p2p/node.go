@@ -35,6 +35,12 @@ const (
 	maxPendingVoteBlocks    = 64
 	maxPendingVotesPerBlock = 64
 	pendingVoteTTL          = 2 * time.Minute
+
+	// validatorSetInterval is how often a node that votes re-sends its eligible
+	// validator set to its peers. A report also goes out on every dial and in
+	// answer to a peer hello; the cadence is what carries a set that changed
+	// eligibility after the connection was made.
+	validatorSetInterval = 12 * time.Second
 )
 
 // pendingVoteBatch is the set of votes one node holds for a block hash, with
@@ -76,7 +82,12 @@ type Node struct {
 	server  *aevip.Server
 	clients map[string]*aevip.Client
 	served  map[uint64]*aevip.Session
-	peersMu sync.RWMutex
+	// peerSets holds the eligible validator ids each connected session reported
+	// on a MsgValidatorSet, keyed by session id. A session that leaves the
+	// connected state loses its entry, so a peer that disconnected stops counting
+	// toward the divergence read.
+	peerSets map[uint64][]string
+	peersMu  sync.RWMutex
 
 	mempool *Mempool
 	reasm   *Reassembler
@@ -150,12 +161,13 @@ func NewNode(cfg Config) (*Node, error) {
 	}
 
 	return &Node{
-		cfg:     cfg,
-		ch:      ch,
-		clients: make(map[string]*aevip.Client),
-		served:  make(map[uint64]*aevip.Session),
-		mempool: NewMempool(),
-		reasm:   NewReassembler(),
+		cfg:      cfg,
+		ch:       ch,
+		clients:  make(map[string]*aevip.Client),
+		served:   make(map[uint64]*aevip.Session),
+		peerSets: make(map[uint64][]string),
+		mempool:  NewMempool(),
+		reasm:    NewReassembler(),
 	}, nil
 }
 
@@ -194,6 +206,9 @@ func (n *Node) Start() error {
 	n.wg.Add(1)
 	go n.pollInboundSessions()
 
+	n.wg.Add(1)
+	go n.reportValidatorSet()
+
 	return nil
 }
 
@@ -226,6 +241,7 @@ func (n *Node) dialPeer(addr string) error {
 	n.peersMu.Unlock()
 
 	n.sendMessage(sess, n.helloMessage())
+	n.sendValidatorSet(sess)
 
 	n.wg.Add(1)
 	go n.serveSession(sess)
@@ -246,6 +262,7 @@ func (n *Node) Stop() error {
 		delete(n.clients, addr)
 	}
 	n.served = make(map[uint64]*aevip.Session)
+	n.peerSets = make(map[uint64][]string)
 	n.peersMu.Unlock()
 
 	var serverErr error
@@ -310,6 +327,7 @@ func (n *Node) serveSession(sess *aevip.Session) {
 		if sess.State() != aevip.StateConnected {
 			n.peersMu.Lock()
 			delete(n.served, sess.ID())
+			delete(n.peerSets, sess.ID())
 			n.peersMu.Unlock()
 			return
 		}
@@ -476,6 +494,9 @@ func (n *Node) handleMessage(msg Message, from *aevip.Session) {
 				FromHeight: tip + 1,
 			})
 		}
+		// Answering a hello with the eligible set is how a node that dialed nobody
+		// still learns the set of the peer that dialed it.
+		n.sendValidatorSet(from)
 
 	case MsgTx:
 		if msg.Tx == nil {
@@ -506,6 +527,9 @@ func (n *Node) handleMessage(msg Message, from *aevip.Session) {
 
 	case MsgVote:
 		n.handleVote(msg)
+
+	case MsgValidatorSet:
+		n.handleValidatorSet(msg, from)
 
 	default:
 		n.rejected.Add(1)
@@ -753,6 +777,137 @@ func (n *Node) voteContext() context.Context {
 		return n.ctx
 	}
 	return context.Background()
+}
+
+// validatorSetMessage renders this node's eligible validator set for the wire, in
+// the order Registry.Eligible returns them. It reports false when the node holds
+// no registry: a node that does not vote reports nothing rather than an empty set,
+// so a peer never reads "no eligible validator" from a node that had no validator
+// set to begin with.
+func (n *Node) validatorSetMessage() (Message, bool) {
+	if n.voting == nil || n.voting.Registry == nil {
+		return Message{}, false
+	}
+	eligible, err := n.voting.Registry.Eligible(n.voteContext())
+	if err != nil {
+		return Message{}, false
+	}
+	ids := make([]string, 0, len(eligible))
+	for _, v := range eligible {
+		ids = append(ids, v.ID)
+	}
+	return Message{Type: MsgValidatorSet, NodeID: n.cfg.NodeID, Validators: ids}, true
+}
+
+// sendValidatorSet sends this node's eligible set to one session, and does
+// nothing on a node that holds no registry.
+func (n *Node) sendValidatorSet(to *aevip.Session) {
+	msg, ok := n.validatorSetMessage()
+	if !ok {
+		return
+	}
+	n.sendMessage(to, msg)
+}
+
+// reportValidatorSet re-sends the eligible set to every peer on a cadence. The
+// dial and hello paths carry a set at connection time; the cadence is what
+// carries a set whose eligibility changed afterwards, so a peer does not have to
+// reconnect to learn it.
+func (n *Node) reportValidatorSet() {
+	defer n.wg.Done()
+
+	ticker := time.NewTicker(validatorSetInterval)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-n.ctx.Done():
+			return
+		case <-ticker.C:
+			msg, ok := n.validatorSetMessage()
+			if !ok {
+				continue
+			}
+			n.broadcast(msg, nil)
+		}
+	}
+}
+
+// handleValidatorSet records one peer's reported eligible set against the session
+// it arrived on. A report carrying no validators field is refused: a node running
+// this build always carries the field, so a missing one is a message no peer sent.
+func (n *Node) handleValidatorSet(msg Message, from *aevip.Session) {
+	if from == nil || msg.Validators == nil {
+		n.rejected.Add(1)
+		return
+	}
+	n.peersMu.Lock()
+	n.peerSets[from.ID()] = msg.Validators
+	n.peersMu.Unlock()
+}
+
+// PeerValidatorSetCount reports how many connected sessions have reported an
+// eligible validator set. A node running alone reads zero.
+func (n *Node) PeerValidatorSetCount() int {
+	n.peersMu.RLock()
+	defer n.peersMu.RUnlock()
+	return len(n.peerSets)
+}
+
+// ValidatorSetsDiverge reports whether any connected peer's reported eligible
+// validator set differs from this node's own. It is false when this node holds no
+// registry, when no peer has reported a set, and when every report matches, so a
+// node running alone and a node whose peers agree both keep producing.
+//
+// The comparison is the eligible validator ids in the order Registry.Eligible
+// returns them, which is validator id ascending on every machine holding the same
+// rows. A divergence stops production rather than resolving itself: two machines
+// with different sets name different producers for some height and would build two
+// blocks at that height.
+func (n *Node) ValidatorSetsDiverge() (bool, error) {
+	if n.voting == nil || n.voting.Registry == nil {
+		return false, nil
+	}
+
+	n.peersMu.RLock()
+	reported := make(map[uint64][]string, len(n.peerSets))
+	for id, set := range n.peerSets {
+		reported[id] = set
+	}
+	n.peersMu.RUnlock()
+	if len(reported) == 0 {
+		return false, nil
+	}
+
+	eligible, err := n.voting.Registry.Eligible(n.voteContext())
+	if err != nil {
+		return false, fmt.Errorf("reading the eligible validator set: %w", err)
+	}
+	local := make([]string, 0, len(eligible))
+	for _, v := range eligible {
+		local = append(local, v.ID)
+	}
+
+	for _, peer := range reported {
+		if !sameIDs(local, peer) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// sameIDs reports whether two validator id lists hold the same ids in the same
+// order. An empty list and a nil list are the same set.
+func sameIDs(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
 }
 
 // castVote signs one decision on a block hash for every validator key this

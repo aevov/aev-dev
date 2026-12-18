@@ -13,6 +13,7 @@ import (
 	"github.com/aevov/aevovop/internal/validators"
 	"github.com/aevov/aevovop/internal/validatorstore"
 	"github.com/aevov/aevovop/internal/walletstore"
+	"github.com/pocketbase/pocketbase"
 	"github.com/pocketbase/pocketbase/models"
 )
 
@@ -48,6 +49,61 @@ func gateAddr(t *testing.T) string {
 	return addr
 }
 
+// gateRegisterValidator registers one validator over app and gives it an active
+// stake at the staking minimum, with its keystore under keystoreRoot. index names
+// the stake id and the keystore directory, so one call writes one validator's
+// three rows and one key file.
+func gateRegisterValidator(t *testing.T, app *pocketbase.PocketBase, registry *validators.Registry, keystoreRoot string, index int) gateValidator {
+	t.Helper()
+
+	dir := filepath.Join(keystoreRoot, fmt.Sprintf("v%d", index))
+	store, err := validatorstore.NewStore(dir)
+	if err != nil {
+		t.Fatalf("keystore store: %v", err)
+	}
+	ks, err := walletstore.Generate()
+	if err != nil {
+		t.Fatalf("keygen: %v", err)
+	}
+	id := validatorstore.ValidatorID(ks.PublicKey)
+	if err := store.Save(id, ks); err != nil {
+		t.Fatalf("save keystore: %v", err)
+	}
+
+	ctx := context.Background()
+	v, err := registry.Create(ctx, validators.Validator{
+		ID:            id,
+		PublicKey:     ks.PublicKey,
+		WalletAddress: ks.Address,
+		NodeID:        id,
+	})
+	if err != nil {
+		t.Fatalf("register validator: %v", err)
+	}
+	if err := registry.EnsureNetworkNode(ctx, v, ""); err != nil {
+		t.Fatalf("ensure network node: %v", err)
+	}
+
+	collection, err := app.Dao().FindCollectionByNameOrId(validators.StakesCollection)
+	if err != nil {
+		t.Fatalf("stakes collection: %v", err)
+	}
+	record := models.NewRecord(collection)
+	record.Set("stake_id", fmt.Sprintf("stake_gate_%d", index))
+	record.Set("node_id", v.NodeID)
+	record.Set("wallet_address", v.WalletAddress)
+	record.Set("amount", registry.MinimumStake())
+	record.Set("currency", "AQ")
+	record.Set("started_at", time.Now())
+	record.Set("locked_until", time.Now().AddDate(0, 0, 30))
+	record.Set("slashed", false)
+	if err := app.Dao().SaveRecord(record); err != nil {
+		t.Fatalf("write stake: %v", err)
+	}
+
+	return gateValidator{ID: id, Address: v.WalletAddress, Dir: dir}
+}
+
 // gateFixture registers three validators over one database, each with a keystore
 // and an active stake at the staking minimum. All three sit at the default
 // reputation, so the producer schedule is the three wallet addresses ordered by
@@ -60,58 +116,13 @@ func gateFixture(t *testing.T) (*validators.Registry, []gateValidator, []string)
 	app := bootstrapRouteApp(t)
 	registry := validators.NewRegistry(app)
 	keystoreRoot := t.TempDir()
-	ctx := context.Background()
 
 	specs := make([]gateValidator, 0, 3)
 	for i := 0; i < 3; i++ {
-		dir := filepath.Join(keystoreRoot, fmt.Sprintf("v%d", i))
-		store, err := validatorstore.NewStore(dir)
-		if err != nil {
-			t.Fatalf("keystore store: %v", err)
-		}
-		ks, err := walletstore.Generate()
-		if err != nil {
-			t.Fatalf("keygen: %v", err)
-		}
-		id := validatorstore.ValidatorID(ks.PublicKey)
-		if err := store.Save(id, ks); err != nil {
-			t.Fatalf("save keystore: %v", err)
-		}
-
-		v, err := registry.Create(ctx, validators.Validator{
-			ID:            id,
-			PublicKey:     ks.PublicKey,
-			WalletAddress: ks.Address,
-			NodeID:        id,
-		})
-		if err != nil {
-			t.Fatalf("register validator: %v", err)
-		}
-		if err := registry.EnsureNetworkNode(ctx, v, ""); err != nil {
-			t.Fatalf("ensure network node: %v", err)
-		}
-
-		collection, err := app.Dao().FindCollectionByNameOrId(validators.StakesCollection)
-		if err != nil {
-			t.Fatalf("stakes collection: %v", err)
-		}
-		record := models.NewRecord(collection)
-		record.Set("stake_id", fmt.Sprintf("stake_gate_%d", i))
-		record.Set("node_id", v.NodeID)
-		record.Set("wallet_address", v.WalletAddress)
-		record.Set("amount", registry.MinimumStake())
-		record.Set("currency", "AQ")
-		record.Set("started_at", time.Now())
-		record.Set("locked_until", time.Now().AddDate(0, 0, 30))
-		record.Set("slashed", false)
-		if err := app.Dao().SaveRecord(record); err != nil {
-			t.Fatalf("write stake: %v", err)
-		}
-
-		specs = append(specs, gateValidator{ID: id, Address: v.WalletAddress, Dir: dir})
+		specs = append(specs, gateRegisterValidator(t, app, registry, keystoreRoot, i))
 	}
 
-	schedule, err := registry.ProducerSchedule(ctx)
+	schedule, err := registry.ProducerSchedule(context.Background())
 	if err != nil {
 		t.Fatalf("producer schedule: %v", err)
 	}

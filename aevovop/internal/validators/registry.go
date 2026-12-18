@@ -378,36 +378,80 @@ func (r *Registry) checkEligibility(v Validator, staked int64, status string, re
 // stakedBase sums the active stake of one wallet address. An active stake is
 // the reading StakingManager uses: no unstaked_at and not slashed.
 func (r *Registry) stakedBase(ctx context.Context, walletAddress string) (int64, error) {
+	rows, err := r.activeStakes(ctx, walletAddress)
+	if err != nil {
+		return 0, err
+	}
+	total := int64(0)
+	for _, row := range rows {
+		total += row.Amount
+	}
+	return total, nil
+}
+
+// activeStakes reads the stake rows that make up one wallet's stake weight, in
+// the same order and under the same filter stakedBase sums. ExportPublic reads
+// these rows, so the set a machine exports carries the figures the eligibility
+// rule reads and not a second copy of them.
+func (r *Registry) activeStakes(ctx context.Context, walletAddress string) ([]PublicStakeRow, error) {
 	if walletAddress == "" {
-		return 0, nil
+		return nil, nil
 	}
 	records, err := r.app.Dao().FindRecordsByFilter(StakesCollection,
 		"wallet_address = {:addr} && unstaked_at = '' && slashed = false",
 		"-created", 0, 0, map[string]interface{}{"addr": walletAddress})
 	if err != nil {
-		return 0, fmt.Errorf("reading stakes for %s: %w", walletAddress, err)
+		return nil, fmt.Errorf("reading stakes for %s: %w", walletAddress, err)
 	}
-	total := int64(0)
+	rows := make([]PublicStakeRow, 0, len(records))
 	for _, rec := range records {
 		amount, err := rewards.RecordInt64(rec, "amount")
 		if err != nil {
-			return 0, fmt.Errorf("stake amount for %s: %w", walletAddress, err)
+			return nil, fmt.Errorf("stake amount for %s: %w", walletAddress, err)
 		}
-		total += amount
+		rows = append(rows, PublicStakeRow{
+			StakeID:       rec.GetString("stake_id"),
+			NodeID:        rec.GetString("node_id"),
+			WalletAddress: rec.GetString("wallet_address"),
+			Amount:        amount,
+			Currency:      rec.GetString("currency"),
+			StartedAt:     rec.GetDateTime("started_at").Time(),
+			LockedUntil:   rec.GetDateTime("locked_until").Time(),
+		})
 	}
-	return total, nil
+	return rows, nil
+}
+
+// nodeStandingRow is one network registry row as the eligibility rule reads it.
+type nodeStandingRow struct {
+	reputation float64
+	status     string
+	endpoint   string
+	registered bool
 }
 
 // nodeStanding reads the network registry row a validator is registered under.
 // It returns the reputation score, the status and whether a row exists at all.
 func (r *Registry) nodeStanding(ctx context.Context, nodeID string) (float64, string, bool) {
+	row := r.readNodeStanding(ctx, nodeID)
+	return row.reputation, row.status, row.registered
+}
+
+// readNodeStanding reads the same row nodeStanding reports, carrying the endpoint
+// ExportPublic writes into the payload.
+func (r *Registry) readNodeStanding(ctx context.Context, nodeID string) nodeStandingRow {
 	if nodeID == "" {
-		return 0, "", false
+		return nodeStandingRow{}
 	}
 	rec, err := r.app.Dao().FindFirstRecordByFilter(NodesCollection, "node_id = {:id}",
 		map[string]interface{}{"id": nodeID})
 	if err != nil || rec == nil {
-		return 0, "", false
+		return nodeStandingRow{}
 	}
-	return rec.GetFloat("reputation_score"), rec.GetString("status"), true
+	return nodeStandingRow{
+		reputation: rec.GetFloat("reputation_score"),
+		status:     rec.GetString("status"),
+		endpoint:   rec.GetString("endpoint"),
+		registered: true,
+	}
 }
