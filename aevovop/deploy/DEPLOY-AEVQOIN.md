@@ -1175,3 +1175,201 @@ stake-weighted reputation curve remain the bounds section 14 records.
 The change is inside `internal/analytics` only: no migration, no schema change
 and no published JSON shape change. The collector before the fix is recoverable
 from the parent of `6d1afed`.
+
+## 17. The analytics query window and the discarded read errors (2026-12-18, owner-approved)
+
+Section 16 closed by naming two bounds it recorded and did not fix: the query
+engine's time-window parameter format, and the getters discarding every read
+error. The owner took both up with "go on". Two commits, pushed to
+https://github.com/aevov/aev-dev main: `d357749` ("Match the analytics query
+window to the stored date layout") and `3b8ac9a` ("Return a failed analytics read
+instead of a zero"). The deployed node carries both, image
+`deployment-01MA59S3F3X5YQZNA999ZT5B95` on machine `784e2930f11668`.
+
+### The query window
+
+`queryMetricForTimeRange` built its filter at `query_engine.go:128` and
+formatted both bounds with `time.RFC3339`. The `system_analytics.timestamp`
+column holds PocketBase's date layout, `"2006-01-02 15:04:05.000Z"` in UTC
+(`tools/types/datetime.go:12`), and the DAO compares a date column as text, so
+the `'T'` at index 10 (0x54) sorts above the space (0x20) the stored value
+carries there and `timestamp >= start` was false for every row. Every read that
+passed a time range returned 0 whatever was stored: `POST /analytics/query`, the
+node performance series and the system trends. Both bounds now format in UTC with
+`types.DefaultDateLayout` at `:134` and `:135`.
+
+Two candidate mutations of this fix measured as equivalent and were dropped
+rather than reported as survivors. A layout that only drops the milliseconds and
+the `Z` keeps the space separator and still brackets the row. A `T` separator on
+the upper bound makes that bound looser rather than wrong. Both are recorded in
+the header of `build/analytics-fix/mutation-sweep-g.sh`.
+
+### The discarded reads
+
+Every getter in `internal/analytics/collector.go` discarded the error from a read
+with `_`, so a collection that could not be read published a zero that a caller
+cannot distinguish from a measured one. The eight getters, `storeMetric` (`:626`),
+`getTopNodes` (`:941`) and four query paths now return the failure, naming the
+collection or the metric it came from. `readRows` (`:671`) is the single leaf
+every collection read in the collector passes through, and the metric reads pass
+through it too, so a read that fails there reaches a getter's check.
+
+Two decisions are written into the code rather than left to the reader. An
+unrecorded metric is not a failure and still reads 0. A chain with no stored block
+reports a measured 0 rather than a refusal, because with propagation in place a
+refusal would make `GET /api/aevovop/analytics/metrics` an error response for
+every node that has not produced a block yet. The two `json.Marshal` discards for
+`labels` and `metadata` are left: those types cannot fail to marshal.
+
+The handlers already turned a getter error into an error response
+(`internal/handlers/analytics_handlers.go:58-60`, `:68-70`, `:87-90`, `:100-102`
+and `:229`), so the change is "200 with zeros" becoming an error response on a
+genuine read failure, and nothing else. Every collection the analytics package
+reads has a migration, read collection by collection: `neurosymbolic_nodes`,
+`consensus_validations`, `storage_chunks`, `reward_distributions`, `stakes`,
+`inference_sessions`, `system_analytics`, `patterns`, `chain_blocks` and
+`transactions`. `RecordMetric` has one caller outside the package,
+`POST /analytics/record`, so propagating the write path's collection-lookup error
+touches one route.
+
+### Verification
+
+Five tests grade the two fixes. In `query_engine_test.go`,
+`TestTimeRangeQueryMatchesTheStoredDateLayout` reads a metric recorded inside the
+queried window as 40 and the same metric in a window a day earlier as 0, which is
+the control proving the window is still applied, and
+`TestTimeSeriesBucketsMatchTheStoredDateLayout` reads four hourly buckets across a
+recorded 12:30 as four points with the value 7 in exactly the 12:00 bucket.
+`TestAQueryPathReportsAFailedReadInsteadOfAnEmptySet` deletes `system_analytics`
+and asserts each of the four query paths returns an error, one assertion per path
+so a mutation at one site does not hide the others. In `collector_test.go`,
+`TestAGetterReportsAFailedReadInsteadOfZero` deletes `storage_chunks` and
+`reward_distributions` and asserts the getters return an error naming the
+collection, and `TestARecordedMetricReportsAFailedWriteInsteadOfSuccess` deletes
+`system_analytics` and asserts `RecordMetric` returns an error instead of nil.
+
+Nine mutation reads grade them. Three in `build/analytics-fix/mutation-sweep-g.sh`
+over `query_engine.go` and six in `build/analytics-fix/mutation-sweep-h.sh` over
+`collector.go` and `query_engine.go`: the `readRows` leaf swallowing its error,
+`getTopNodes` skipping a node whose metrics could not be read, `storeMetric`
+returning nil for a missing collection, the time-series bucket loop continuing,
+the two trend loops continuing and the comparison loop continuing. Each block
+proves its edit landed by the absence of the original text, runs the package,
+records which named row fails, restores the file and verifies the restore by
+digest against `d40250b88c72e398682dec10f0442b8162a0f8a6bd641d55a6f1d6e9d30e0f96`
+and `4317b8557a1cddc69e602dce1bb891075bb8abd6d6d3154059a8e3b1bb8f6359`. Logs:
+`build/analytics-fix/unit-g-sweep.log` and `unit-h-sweep.log`.
+
+One measurement about the instrument rather than the tests: the comparison site
+did not fail under the bucket mutation, because `QueryComparison` already returns
+the error from `executeSingleValueQuery`'s own check. It got its own mutation block
+and its own assertion line. The comparison assertion is the only one of the four
+that the bucket mutation could not reach.
+
+Both harnesses carry the guard added in unit E: a `go test` run that grades no
+package exits 0, so a verdict is read only from a log that names
+`github.com/aevov/aevovop/internal/analytics`. The unit H harness also reports a
+panic separately from a failed row.
+
+`go test -count=1 ./...` reads rc 0 with 14 packages ok
+(`build/analytics-fix/unit-h-full.log`), `go vet ./internal/analytics/` is clean,
+and the package holds 18 passing tests. `gofmt -l` on the package lists only
+`types.go`, which is unformatted at HEAD and outside this lane.
+
+### Deploy and live reads
+
+`fly deploy -c fly.aevqoin.toml --remote-only` from the repository root reads rc 0
+(`build/analytics-fix/unit-i-deploy.log`); machine `784e2930f11668` reached started
+state, the deploy's own machine checks passed and the lease was cleared. The
+deployed binary is `/app/aevovop`, 44,900,504 bytes, mtime 2026-12-18 19:25 UTC,
+sha256 `884a5f0a2c108f0587cc4a7d9769a87d4d957bbadfae5eca0a1a10fda12f8433`.
+
+The probe is `build/analytics-fix/live-probe-unit-i.sh`, sha256
+`a7a918ad0b1b5e2e5fe15aef1b0288f69123e407ad3145ccede13f5f346e0561`, pushed into the
+machine as `/tmp/unit-i-probe.sh` and read back with the same digest. It runs over
+loopback because the machine publishes no port and no Fly proxy sits in front of
+it, and it uses busybox wget because the image has no curl, jq or python3. It ran
+at 2026-12-18T19:26:40Z and every one of its ten reads returned rc 0, which is the
+evidence that no endpoint turned into an error response
+(`build/analytics-fix/live-probe-unit-i.log`).
+
+The readings that carry the two fixes:
+
+- `POST /analytics/query` with the window 18:26:40Z to 20:26:40Z over a metric
+  recorded at 19:26:40Z returned `result` 42. Before the fix this read 0 for any
+  window.
+- The same metric over the window 17:26:40Z to 18:26:40Z returned `result` 0. That
+  is the control proving the window is applied on the deployed node and not
+  dropped.
+- `GET /analytics/time-series` over the same in-window range with `interval=1h`
+  returned two points, both value 42: 18:26:40Z and 19:26:40Z.
+- `POST /analytics/compare` returned `{"val_bfecb5e41878dd9a4afaac1a0fb58e48": 42}`.
+
+The remaining reads are the section 16 surfaces plus the trends path:
+`GET /analytics/metrics` 200 with `uptime` 99.66666666666667, `active_nodes` 3,
+`total_rewards_issued` 10.1 and `active_stakes` 3; `GET /analytics/dashboard` 200;
+`GET /analytics/trends` 200 with five series of 24 hourly points, all 0 because no
+row is recorded under those names; `GET /analytics/top-performers` 200 with three
+nodes; `GET /analytics/nodes/<id>/metrics` 200; `POST /analytics/record` 201.
+`uptime` reads 99.66666666666667 against the 99.83333333333333 section 16 read at
+18:24:45Z. The figure is derived from stored blocks against the slots due in the
+window, so it moves as the chain grows and is not a constant.
+
+The time-series reading also reproduces live the bound section 16 recorded and did
+not fix. The probe row sits at 19:26:40Z, exactly the boundary between the two
+hourly buckets, and both ends of a bucket are inclusive, so the series reads it in
+both. A row recorded exactly at a boundary is counted twice by a bucketed series.
+
+One field in the responses carries no information and should not be read as a
+row count: `query_engine.go:53` sets `resp.Count = 1` for every single-value
+query, so the control's `count: 1` says a value query ran. The control's reading
+is `result: 0`.
+
+### The probe row left in the database
+
+The live read of the query fix needs a row to read, and `system_analytics` has no
+writer in the product other than `POST /analytics/record`, so the probe wrote one:
+name `unit_i_live_probe`, category `system`, type `counter`, value 42, timestamp
+2026-12-18T19:26:40Z, record id `metric_338e985f05ee350f`. It is still in the
+volume. No getter reads that name, so no published figure changes, and it cannot
+be removed through the API without superuser credentials, which this node does not
+hold. A later read of `system_analytics` will find one row that is not node state.
+
+### Money check
+
+The analytics responses carry counts, shares and base-unit totals. A grep over the
+captured probe log for price, usd, per_aev, per_aq, valuation, market, worth and
+exchange matched one line: line 43 of the log, the probe script's own closing
+sentence, which names the check. No response field states a value per AQ, and the
+unit added no published surface.
+
+### Chain state across the redeploy
+
+`GET /api/aevovop/chain/tip` at 2026-12-18T19:27:30Z reads height 3086 and
+finalized_height 3080, against height 2474 at 18:26:10Z in section 16's read.
+`GET /api/aevovop/chain/blocks/918` still returns hash
+`a384423d6f974d496df70aa7b86fb9590042419d15c3d7ad3bd75d8acc1909fc`, the hash
+section 16 recorded for the block written at 15:50:19Z, so the volume
+`aevqoin_data` survived this redeploy (`build/analytics-fix/live-chain-unit-i.log`).
+
+The ten reads ran without a credential and returned 200 or 201, so the token gate
+is not refusing these routes on this node.
+
+### Known bounds, recorded and not fixed
+
+Both ends of a time-series bucket are inclusive, so a row exactly at a boundary is
+read by the two buckets that meet there and a bucketed series double-counts it.
+`system_analytics` has no writer in the product beyond `POST /analytics/record`,
+so the fields that read recorded metrics stay 0 on a node nobody has written to.
+Nothing records `node_uptime`, so per-node uptime reads 0.
+`GET /api/aevovop/network/nodes` with no filter parameter still returns 400
+because the handler passes the empty string and the DAO refuses an empty filter.
+`internal/analytics/types.go` is unformatted and predates this lane. Vote-driven
+finality, multi-machine federation, on-demand block reads and a stake-weighted
+reputation curve remain the bounds section 14 records.
+
+### Rollback
+
+Both changes are inside `internal/analytics`: no migration, no schema change and
+no published JSON shape change. The tree before the two commits is the parent of
+`d357749`. The only data this unit wrote is the one probe row named above.
