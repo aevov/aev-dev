@@ -421,3 +421,105 @@ Rollback: `fly releases undo -a aevqoin-node` reverts the app release; deleting
 the `[[mounts]]` block from `fly.aevqoin.toml` and redeploying returns pb_data
 to ephemeral; `fly secrets` has no read-back, so a lost token means generating
 a new one and re-setting it.
+
+## 13. Phase 5 — chain persistence across restarts (2026-12-18, owner-approved)
+
+The owner approved the Phase 5 plan ("start phase 5 chain persistence", then
+"go ahead implement it"). Blocks are now written to the database before the
+in-memory chain advances, a restart replays the stored rows through the same
+validation the producer applies, and confirmed wallet transfers without an
+inclusion height are re-queued onto the next block. Commit `c879089`
+("Persist the AevQoin chain across restarts"), pushed to
+https://github.com/aevov/aev-dev main as
+`c879089c906d5ec4da01e9a272b08713135d51be`.
+
+### What the code adds
+
+`migrations/1700000008_chain_blocks.go` creates the `chain_blocks`
+collection: `height` and `hash` as unique indexed columns, the whole block as
+JSON in `block`, and nil rules on every operation so no REST surface can read
+or write it. PocketBase v0.22 does not enforce the unique flag on the
+`dao.SaveRecord` path (measured: a second row at the same height saved
+without error), so `internal/chainstore` checks height existence before every
+write and refuses a duplicate.
+
+`internal/chain` gains the `BlockStore` interface (Append, LoadAll) and
+`Chain.UseStore`: replay loads every row, refuses a set that does not start at
+height 0 or that breaks a height, parent or timestamp link, recovers genesis
+time from the height-0 row so cadence reads identically after a restart, and
+leaves the chain at genesis if any row fails validation. `Chain.Append`
+persists first and advances memory second; a store failure refuses the block
+with memory untouched. `internal/server` and `main.go` attach the store in the
+chain-service hook before `node.Start()`, which runs after the migrations
+(apis/serve.go:66 applies them before the OnBeforeServe trigger at line 170),
+so the collection exists when the store loads.
+
+The wallet inclusion queue is in-memory, so a restart loses it.
+`RewardsHandlers.RequeueUnincludedTransfers` re-queues every confirmed
+transfer whose `block_height` is 0 or null at startup; the next produced block
+carries the hash and `MarkTransactionIncluded` writes the height back.
+
+### Tests
+
+Nine tests in `internal/chain/store_test.go` cover replay identity,
+write-ahead ordering, store-failure refusal, and rejection of a corrupt row,
+a set not starting at height 0, and a height skip. Three tests in
+`internal/chainstore/pocketbase_test.go` run the store and a full chain replay
+against a temporary PocketBase database with the real migrations. Three tests
+in `internal/handlers/requeue_test.go` cover the selection query, the
+re-queue-carry-mark loop, and the nil-node no-op. Full suite green:
+`go test ./...` with `GOTOOLCHAIN=local GOPROXY=off`.
+
+A local restart run in `scratch-phase5/` (outside the repo): one process
+produced blocks to height 27 with every block persisted, was stopped, and a
+fresh process replayed the rows and served tip 27 with finalized 21; blocks 2
+and 3 fetched before and after the restart were byte-identical; production
+continued from the replayed chain to height 30 with 31 rows stored. A first
+attempt at this run measured a false restart: the kill hit the nohup wrapper
+pid while the server process lived on, and the second process exited on
+"address already in use", so the "restarted" node was the original one. The
+redo killed the server pid and re-ran.
+
+### Live deploy and verification
+
+Deployed 2026-12-18 around 14:17Z with `fly deploy -c fly.aevqoin.toml
+--remote-only`; machine `784e2930f11668` reached started state and smoke
+checks passed. Before the deploy a test wallet was created on the node
+(`AEV4e8b5fe6cc180446d98fbba2c393f1e6643e0172`) and funded with 10,000,000
+base units through the gated dev-fund endpoint; the API token reached the
+machine through ssh stdin into `/app/.p5tok` and both temporary files were
+removed after the check, so no command line in the transcript carries the
+token.
+
+The migration ran on the live volume: `1700000008_chain_blocks` and the
+collection name appear in `data.db-wal` after the deploy. The chain the node
+ran before this deploy was in-memory only, so this deploy starts a new chain
+at genesis by design; persistence begins with this deploy.
+
+Machine restart at 14:19Z: the tip before the restart was height 6 with hash
+`78823012078783cf0b696a348b9093344cb8024c63d9c31d45ea19d5a1e24ffb` and
+timestamp 14:18:53Z. After the restart the tip was height 14 with finalized
+8, block 6 returned the same hash and the same 14:18:53Z timestamp, and the
+test wallet balance was still 10,000,000 base units. A chain rebuilt from a
+fresh genesis could not reproduce a block 6 timestamped before the restart,
+so the read shows replay, not re-production.
+
+Money check: the explorer and wallet pages and the chain API carry unit
+counts, balances and per-block emission only; every price-related string in
+`pb_public` is a statement that no price per AQ is shown.
+
+### Known bounds
+
+Replay loads every stored block into memory at startup: about 14,400 blocks a
+day at the 6-second cadence and about 10-15 MB of JSON a day. The 1 GB volume
+holds months; an on-demand `Get` that reads one row is a later step. The
+producer address is generated per start when `AEVQOIN_PRODUCER_ADDRESS` is
+unset, so blocks produced before and after a restart carry different
+addresses; the chain validates the address format only, which predates this
+phase and is unchanged by it.
+
+### Rollback
+
+Remove the store wiring in `main.go` (the `chainstore.NewPocketBaseStore`
+lines). The collection is additive: rows stay in the database unused and the
+node runs ledger-only with an in-memory chain, the state before this phase.
