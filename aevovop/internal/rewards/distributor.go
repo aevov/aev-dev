@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/pocketbase/pocketbase"
+	"github.com/pocketbase/pocketbase/models"
 )
 
 // Distributor handles reward distribution
@@ -33,7 +34,13 @@ func NewDistributor(
 	}
 }
 
-// Distribute distributes rewards to nodes
+// Distribute distributes rewards to nodes.
+//
+// A reward id that names no pending row is skipped without an error: the request
+// asks for a distribution of rows, and a row that is already distributed or does
+// not exist has nothing to credit. Every other failure is counted and named in
+// Errors, including a credit that landed and a row that could not be marked, so
+// a caller can tell a refused distribution from one that moved money.
 func (d *Distributor) Distribute(ctx context.Context, req *DistributionRequest) (*DistributionResponse, error) {
 	batchID := req.BatchID
 	if batchID == "" {
@@ -41,31 +48,29 @@ func (d *Distributor) Distribute(ctx context.Context, req *DistributionRequest) 
 	}
 
 	// Collect rewards to distribute
-	rewards := make([]*Reward, 0)
+	pending := make([]*Reward, 0)
 
 	// Get rewards by IDs if specified
 	if len(req.RewardIDs) > 0 {
-		for _, rewardID := range req.RewardIDs {
-			reward, err := d.getReward(ctx, rewardID)
+		for _, distributionID := range req.RewardIDs {
+			reward, err := d.getPendingReward(ctx, distributionID)
 			if err != nil {
 				continue
 			}
-			if reward.DistributedAt == nil {
-				rewards = append(rewards, reward)
-			}
+			pending = append(pending, reward)
 		}
 	} else if len(req.NodeIDs) > 0 {
 		// Get pending rewards for specified nodes
 		for _, nodeID := range req.NodeIDs {
 			nodeRewards, err := d.getPendingRewards(ctx, nodeID)
 			if err != nil {
-				continue
+				return nil, fmt.Errorf("failed to read pending rewards for %s: %w", nodeID, err)
 			}
-			rewards = append(rewards, nodeRewards...)
+			pending = append(pending, nodeRewards...)
 		}
 	}
 
-	if len(rewards) == 0 {
+	if len(pending) == 0 {
 		return &DistributionResponse{
 			BatchID:           batchID,
 			TotalAmount:       0,
@@ -83,29 +88,37 @@ func (d *Distributor) Distribute(ctx context.Context, req *DistributionRequest) 
 	transactions := make([]*Transaction, 0)
 	errors := make([]string, 0)
 
-	for _, reward := range rewards {
+	for _, reward := range pending {
 		tx, err := d.distributeReward(ctx, reward, batchID)
 		if err != nil {
 			failCount++
-			errors = append(errors, fmt.Sprintf("Reward %s failed: %s", reward.ID, err.Error()))
+			errors = append(errors, fmt.Sprintf("reward %s failed: %s", reward.ID, err.Error()))
 			continue
 		}
+
+		now := time.Now()
+		if err := d.markDistributed(ctx, reward, tx.ID, now); err != nil {
+			// The transaction is confirmed and the wallet is credited, so the
+			// credit stands. The row stays pending and the failure is reported
+			// with the money already moved, because a later distribution would
+			// credit the wallet a second time.
+			failCount++
+			errors = append(errors, fmt.Sprintf("reward %s credited but not marked distributed: %s", reward.ID, err.Error()))
+			continue
+		}
+
+		reward.DistributedAt = &now
+		reward.TransactionID = tx.ID
 
 		successCount++
 		totalAmount += reward.Amount
 		transactions = append(transactions, tx)
-
-		// Mark reward as distributed
-		now := time.Now()
-		reward.DistributedAt = &now
-		reward.TransactionID = tx.ID
-		d.updateReward(ctx, reward)
 	}
 
 	return &DistributionResponse{
 		BatchID:           batchID,
 		TotalAmount:       totalAmount,
-		TotalRewards:      len(rewards),
+		TotalRewards:      len(pending),
 		SuccessfulRewards: successCount,
 		FailedRewards:     failCount,
 		Transactions:      transactions,
@@ -115,6 +128,10 @@ func (d *Distributor) Distribute(ctx context.Context, req *DistributionRequest) 
 
 // distributeReward distributes a single reward
 func (d *Distributor) distributeReward(ctx context.Context, reward *Reward, batchID string) (*Transaction, error) {
+	if reward.Amount <= 0 {
+		return nil, fmt.Errorf("reward %s carries a non-positive amount: %d base units", reward.ID, reward.Amount)
+	}
+
 	// Get node wallet
 	wallet, err := d.walletManager.GetWalletByNodeID(ctx, reward.NodeID)
 	if err != nil {
@@ -191,45 +208,31 @@ func (d *Distributor) AutoDistribute(ctx context.Context) (*DistributionResponse
 	})
 }
 
-// getReward retrieves a reward by ID
-func (d *Distributor) getReward(ctx context.Context, rewardID string) (*Reward, error) {
+// getPendingReward reads one reward row by its distribution id and refuses a row
+// that is not pending. The key is distribution_id because that is the column
+// StoreReward writes and the column the caller holds; reward_id is not a column
+// of the collection, so a read of it fails in the filter resolver.
+func (d *Distributor) getPendingReward(ctx context.Context, distributionID string) (*Reward, error) {
 	record, err := d.app.Dao().FindFirstRecordByFilter(
 		"reward_distributions",
-		"reward_id = {:rewardID}",
-		map[string]interface{}{"rewardID": rewardID},
+		"distribution_id = {:distributionID} && status = 'pending'",
+		map[string]interface{}{"distributionID": distributionID},
 	)
 
 	if err != nil {
 		return nil, fmt.Errorf("reward not found: %w", err)
 	}
 
-	reward := &Reward{
-		ID:            record.GetString("reward_id"),
-		NodeID:        record.GetString("node_id"),
-		Type:          RewardType(record.GetString("reward_type")),
-		Amount:        MustRecordInt64(record, "amount"),
-		Currency:      record.GetString("currency"),
-		BaseAmount:    MustRecordInt64(record, "base_amount"),
-		BonusAmount:   MustRecordInt64(record, "bonus_amount"),
-		Multiplier:    record.GetFloat("multiplier"),
-		CalculatedAt:  record.GetDateTime("calculated_at").Time(),
-		TransactionID: record.GetString("transaction_id"),
-	}
-
-	distributedAt := record.GetDateTime("distributed_at")
-	if !distributedAt.IsZero() {
-		t := distributedAt.Time()
-		reward.DistributedAt = &t
-	}
-
-	return reward, nil
+	return recordToReward(record)
 }
 
-// getPendingRewards retrieves pending rewards for a node
+// getPendingRewards retrieves pending rewards for a node. Pending is the status
+// column, not an empty distributed_at: a row carries its state in one place, so
+// a read of the state cannot disagree with a write of it.
 func (d *Distributor) getPendingRewards(ctx context.Context, nodeID string) ([]*Reward, error) {
 	records, err := d.app.Dao().FindRecordsByFilter(
 		"reward_distributions",
-		"node_id = {:nodeID} && distributed_at = ''",
+		"node_id = {:nodeID} && status = 'pending'",
 		"-calculated_at",
 		100,
 		0,
@@ -240,42 +243,14 @@ func (d *Distributor) getPendingRewards(ctx context.Context, nodeID string) ([]*
 		return nil, fmt.Errorf("failed to get pending rewards: %w", err)
 	}
 
-	rewards := make([]*Reward, len(records))
-	for i, record := range records {
-		amount, err := RecordInt64(record, "amount")
-		if err != nil {
-			return nil, err
-		}
-		baseAmount, err := RecordInt64(record, "base_amount")
-		if err != nil {
-			return nil, err
-		}
-		bonusAmount, err := RecordInt64(record, "bonus_amount")
-		if err != nil {
-			return nil, err
-		}
-
-		rewards[i] = &Reward{
-			ID:           record.GetString("reward_id"),
-			NodeID:       record.GetString("node_id"),
-			Type:         RewardType(record.GetString("reward_type")),
-			Amount:       amount,
-			Currency:     record.GetString("currency"),
-			BaseAmount:   baseAmount,
-			BonusAmount:  bonusAmount,
-			Multiplier:   record.GetFloat("multiplier"),
-			CalculatedAt: record.GetDateTime("calculated_at").Time(),
-		}
-	}
-
-	return rewards, nil
+	return rewardsFromRecords(records)
 }
 
 // getAllPendingRewards retrieves all pending rewards
 func (d *Distributor) getAllPendingRewards(ctx context.Context) ([]*Reward, error) {
 	records, err := d.app.Dao().FindRecordsByFilter(
 		"reward_distributions",
-		"distributed_at = ''",
+		"status = 'pending'",
 		"-calculated_at",
 		1000,
 		0,
@@ -285,56 +260,38 @@ func (d *Distributor) getAllPendingRewards(ctx context.Context) ([]*Reward, erro
 		return nil, fmt.Errorf("failed to get pending rewards: %w", err)
 	}
 
-	rewards := make([]*Reward, len(records))
-	for i, record := range records {
-		amount, err := RecordInt64(record, "amount")
-		if err != nil {
-			return nil, err
-		}
-		baseAmount, err := RecordInt64(record, "base_amount")
-		if err != nil {
-			return nil, err
-		}
-		bonusAmount, err := RecordInt64(record, "bonus_amount")
-		if err != nil {
-			return nil, err
-		}
+	return rewardsFromRecords(records)
+}
 
-		rewards[i] = &Reward{
-			ID:           record.GetString("reward_id"),
-			NodeID:       record.GetString("node_id"),
-			Type:         RewardType(record.GetString("reward_type")),
-			Amount:       amount,
-			Currency:     record.GetString("currency"),
-			BaseAmount:   baseAmount,
-			BonusAmount:  bonusAmount,
-			Multiplier:   record.GetFloat("multiplier"),
-			CalculatedAt: record.GetDateTime("calculated_at").Time(),
+func rewardsFromRecords(records []*models.Record) ([]*Reward, error) {
+	rewards := make([]*Reward, 0, len(records))
+	for _, record := range records {
+		reward, err := recordToReward(record)
+		if err != nil {
+			return nil, err
 		}
+		rewards = append(rewards, reward)
 	}
-
 	return rewards, nil
 }
 
-// updateReward updates a reward record
-func (d *Distributor) updateReward(ctx context.Context, reward *Reward) error {
+// markDistributed moves a reward row out of pending. It writes the status the
+// pending reads select on, the distributed_at timestamp the history range reads,
+// and the transaction id that names the credit, all keyed on distribution_id.
+func (d *Distributor) markDistributed(ctx context.Context, reward *Reward, transactionID string, at time.Time) error {
 	record, err := d.app.Dao().FindFirstRecordByFilter(
 		"reward_distributions",
-		"reward_id = {:rewardID}",
-		map[string]interface{}{"rewardID": reward.ID},
+		"distribution_id = {:distributionID}",
+		map[string]interface{}{"distributionID": reward.ID},
 	)
 
 	if err != nil {
 		return fmt.Errorf("reward not found: %w", err)
 	}
 
-	if reward.DistributedAt != nil {
-		record.Set("distributed_at", reward.DistributedAt.Format(time.RFC3339))
-	}
-
-	if reward.TransactionID != "" {
-		record.Set("transaction_id", reward.TransactionID)
-	}
+	record.Set("status", "distributed")
+	record.Set("distributed_at", dbTime(at))
+	record.Set("transaction_id", transactionID)
 
 	return d.app.Dao().SaveRecord(record)
 }
@@ -369,7 +326,11 @@ func (d *Distributor) GetRewardHistory(ctx context.Context, nodeID string, perio
 		startDate = endDate.AddDate(0, -1, 0) // Default to 1 month
 	}
 
-	// Get rewards in date range
+	// Get rewards in date range. The range reads distributed_at, which only a
+	// distributed row carries: a pending row holds the empty string, and the
+	// empty string sorts below every timestamp, so it falls outside both bounds.
+	// The comparison values carry the same UTC layout as the stored values,
+	// because the column stores text and the comparison is on that text.
 	records, err := d.app.Dao().FindRecordsByFilter(
 		"reward_distributions",
 		"node_id = {:nodeID} && distributed_at >= {:startDate} && distributed_at <= {:endDate}",
@@ -378,8 +339,8 @@ func (d *Distributor) GetRewardHistory(ctx context.Context, nodeID string, perio
 		0,
 		map[string]interface{}{
 			"nodeID":    nodeID,
-			"startDate": startDate.Format(time.RFC3339),
-			"endDate":   endDate.Format(time.RFC3339),
+			"startDate": dbTime(startDate),
+			"endDate":   dbTime(endDate),
 		},
 	)
 
@@ -393,27 +354,16 @@ func (d *Distributor) GetRewardHistory(ctx context.Context, nodeID string, perio
 	var lastReward *Reward
 
 	for i, record := range records {
-		amount := MustRecordInt64(record, "amount")
-		rewardType := RewardType(record.GetString("reward_type"))
+		reward, err := recordToReward(record)
+		if err != nil {
+			return nil, fmt.Errorf("failed to get reward history: %w", err)
+		}
 
-		totalRewards += amount
-		rewardsByType[rewardType] += amount
+		totalRewards += reward.Amount
+		rewardsByType[reward.Type] += reward.Amount
 
 		if i == 0 {
-			lastReward = &Reward{
-				ID:           record.GetString("reward_id"),
-				NodeID:       record.GetString("node_id"),
-				Type:         rewardType,
-				Amount:       amount,
-				Currency:     record.GetString("currency"),
-				CalculatedAt: record.GetDateTime("calculated_at").Time(),
-			}
-
-			distributedAt := record.GetDateTime("distributed_at")
-			if !distributedAt.IsZero() {
-				t := distributedAt.Time()
-				lastReward.DistributedAt = &t
-			}
+			lastReward = reward
 		}
 	}
 

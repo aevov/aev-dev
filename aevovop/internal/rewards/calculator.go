@@ -73,9 +73,17 @@ func DefaultRewardConfig() *RewardConfig {
 
 // Calculate calculates a reward based on the request
 func (c *Calculator) Calculate(ctx context.Context, req *RewardCalculationRequest) (*RewardCalculationResponse, error) {
+	// The registry row is read once and carries both readings the calculation
+	// needs: the reputation the multiplier bands select and the status that
+	// admits the node. A node with no row is a refusal that names the missing
+	// row, not a node invented at a default reputation.
+	row, err := c.registryRow(ctx, req.NodeID)
+	if err != nil {
+		return &RewardCalculationResponse{Eligible: false, Reason: err.Error()}, nil
+	}
+
 	// Check eligibility
-	eligible, reason, nextEligible := c.checkEligibility(ctx, req)
-	if !eligible {
+	if eligible, reason, nextEligible := c.checkEligibility(ctx, req, row); !eligible {
 		return &RewardCalculationResponse{
 			Eligible:     false,
 			Reason:       reason,
@@ -93,7 +101,7 @@ func (c *Calculator) Calculate(ctx context.Context, req *RewardCalculationReques
 	factors := make(map[string]float64)
 
 	// Reputation multiplier
-	reputationMultiplier := c.calculateReputationMultiplier(ctx, req.NodeID)
+	reputationMultiplier := c.calculateReputationMultiplier(row.GetFloat("reputation_score"))
 	factors["reputation"] = reputationMultiplier
 
 	// Quality multiplier (if applicable)
@@ -120,7 +128,10 @@ func (c *Calculator) Calculate(ctx context.Context, req *RewardCalculationReques
 	}
 
 	// Stake bonus (if node has staked)
-	stakeBonus := c.calculateStakeBonus(ctx, req.NodeID)
+	stakeBonus, err := c.calculateStakeBonus(ctx, req.NodeID)
+	if err != nil {
+		return nil, err
+	}
 	factors["stake_bonus"] = stakeBonus
 
 	// Calculate total multiplier
@@ -151,38 +162,60 @@ func (c *Calculator) Calculate(ctx context.Context, req *RewardCalculationReques
 	}, nil
 }
 
-// checkEligibility checks if a node is eligible for a reward
-func (c *Calculator) checkEligibility(ctx context.Context, req *RewardCalculationRequest) (bool, string, *time.Time) {
+// registryRow reads the network registry row for a node. The collection is
+// neurosymbolic_nodes, published by 1700000000; no migration ever created
+// network_nodes, so a read of that name fails in the filter resolver before any
+// SQL runs and every calculation came back refused with a reason that named a
+// collection the database does not hold.
+func (c *Calculator) registryRow(ctx context.Context, nodeID string) (*models.Record, error) {
+	record, err := c.app.Dao().FindFirstRecordByFilter(
+		"neurosymbolic_nodes",
+		"node_id = {:nodeID}",
+		map[string]interface{}{"nodeID": nodeID},
+	)
+	if err != nil {
+		return nil, fmt.Errorf("no network registry node %s: %w", nodeID, err)
+	}
+	return record, nil
+}
+
+// checkEligibility applies the three refusals a calculation must survive: the
+// registry's minimum reputation, the registry's online status, and the cooldown
+// the configuration names for this reward type. It takes the row Calculate
+// already read so the registry is read once per calculation.
+func (c *Calculator) checkEligibility(ctx context.Context, req *RewardCalculationRequest, row *models.Record) (bool, string, *time.Time) {
 	// Check minimum reputation
-	reputation := c.getNodeReputation(ctx, req.NodeID)
+	reputation := row.GetFloat("reputation_score")
 	if reputation < c.config.MinimumReputation {
 		return false, fmt.Sprintf("reputation too low: %.1f (minimum: %.1f)", reputation, c.config.MinimumReputation), nil
+	}
+
+	// Check node status. The registry holds online, offline, suspended and
+	// maintenance; only online earns, and the refusal names both the status the
+	// row holds and the status the rule wants so a refusal that covers every
+	// node cannot read as a refusal that names one.
+	status := row.GetString("status")
+	if status != "online" {
+		return false, fmt.Sprintf("network registry status is %q, want %q", status, "online"), nil
 	}
 
 	// Check cooldown
 	cooldown, exists := c.config.RewardCooldowns[req.Type]
 	if exists && cooldown > 0 {
 		lastReward, err := c.getLastReward(ctx, req.NodeID, req.Type)
-		if err == nil && lastReward != nil {
+		if err == nil && lastReward != nil && !lastReward.CalculatedAt.IsZero() {
 			nextEligible := lastReward.CalculatedAt.Add(time.Duration(cooldown) * time.Second)
 			if time.Now().Before(nextEligible) {
-				return false, "cooldown period active", &nextEligible
+				return false, fmt.Sprintf("cooldown period active until %s", dbTime(nextEligible)), &nextEligible
 			}
 		}
-	}
-
-	// Check node status (not suspended)
-	if c.isNodeSuspended(ctx, req.NodeID) {
-		return false, "node is suspended", nil
 	}
 
 	return true, "", nil
 }
 
 // calculateReputationMultiplier calculates the multiplier based on reputation
-func (c *Calculator) calculateReputationMultiplier(ctx context.Context, nodeID string) float64 {
-	reputation := c.getNodeReputation(ctx, nodeID)
-
+func (c *Calculator) calculateReputationMultiplier(reputation float64) float64 {
 	if reputation < 40 {
 		return c.config.ReputationMultipliers["0-39"]
 	} else if reputation < 80 {
@@ -192,11 +225,14 @@ func (c *Calculator) calculateReputationMultiplier(ctx context.Context, nodeID s
 }
 
 // calculateStakeBonus calculates bonus based on staked amount
-func (c *Calculator) calculateStakeBonus(ctx context.Context, nodeID string) float64 {
-	stakedAmount := c.getNodeStakedAmount(ctx, nodeID)
+func (c *Calculator) calculateStakeBonus(ctx context.Context, nodeID string) (float64, error) {
+	stakedAmount, err := c.getNodeStakedAmount(ctx, nodeID)
+	if err != nil {
+		return 0, err
+	}
 
 	if stakedAmount < c.config.MinimumStake {
-		return 0.0
+		return 0.0, nil
 	}
 
 	// Up to 20% bonus for staking
@@ -205,29 +241,18 @@ func (c *Calculator) calculateStakeBonus(ctx context.Context, nodeID string) flo
 		bonus = 0.2
 	}
 
-	return bonus
+	return bonus, nil
 }
 
-// getNodeReputation retrieves node reputation score
-func (c *Calculator) getNodeReputation(ctx context.Context, nodeID string) float64 {
-	record, err := c.app.Dao().FindFirstRecordByFilter(
-		"network_nodes",
-		"node_id = {:nodeID}",
-		map[string]interface{}{"nodeID": nodeID},
-	)
-
-	if err != nil {
-		return 50.0 // Default neutral reputation
-	}
-
-	return record.GetFloat("reputation_score")
-}
-
-// getNodeStakedAmount retrieves total staked amount for a node in base units
-func (c *Calculator) getNodeStakedAmount(ctx context.Context, nodeID string) int64 {
+// getNodeStakedAmount retrieves total staked amount for a node in base units.
+// A stake that was slashed keeps no unstaked_at, because slashing reduces the
+// amount and records the penalty without closing the position: the status field
+// the stake carries is the only reading that excludes it, so a bonus computed
+// from the unstaked filter alone would pay a rate on an amount that was taken.
+func (c *Calculator) getNodeStakedAmount(ctx context.Context, nodeID string) (int64, error) {
 	records, err := c.app.Dao().FindRecordsByFilter(
 		"stakes",
-		"node_id = {:nodeID} && unstaked_at = ''",
+		"node_id = {:nodeID} && unstaked_at = '' && slashed = false",
 		"-created",
 		100,
 		0,
@@ -235,38 +260,32 @@ func (c *Calculator) getNodeStakedAmount(ctx context.Context, nodeID string) int
 	)
 
 	if err != nil {
-		return 0
+		return 0, fmt.Errorf("failed to read stakes for %s: %w", nodeID, err)
 	}
 
 	total := int64(0)
 	for _, record := range records {
-		total += MustRecordInt64(record, "amount")
+		amount, err := RecordInt64(record, "amount")
+		if err != nil {
+			return 0, fmt.Errorf("stake %s: %w", record.GetString("stake_id"), err)
+		}
+		total += amount
 	}
 
-	return total
+	return total, nil
 }
 
-// isNodeSuspended checks if a node is suspended
-func (c *Calculator) isNodeSuspended(ctx context.Context, nodeID string) bool {
-	record, err := c.app.Dao().FindFirstRecordByFilter(
-		"network_nodes",
-		"node_id = {:nodeID}",
-		map[string]interface{}{"nodeID": nodeID},
-	)
-
-	if err != nil {
-		return true // Assume suspended if not found
-	}
-
-	status := record.GetString("status")
-	return status == "suspended" || status == "quarantine"
-}
-
-// getLastReward retrieves the last reward of a specific type for a node
+// getLastReward retrieves the most recent reward of a specific type for a node.
+// The sort is what makes "most recent" a reading: without it the row the read
+// returns is whichever the database hands back first, and a cooldown measured
+// against an older row allows a reward inside the window the newer row opened.
 func (c *Calculator) getLastReward(ctx context.Context, nodeID string, rewardType RewardType) (*Reward, error) {
-	record, err := c.app.Dao().FindFirstRecordByFilter(
+	records, err := c.app.Dao().FindRecordsByFilter(
 		"reward_distributions",
 		"node_id = {:nodeID} && reward_type = {:type}",
+		"-calculated_at",
+		1,
+		0,
 		map[string]interface{}{
 			"nodeID": nodeID,
 			"type":   string(rewardType),
@@ -274,16 +293,14 @@ func (c *Calculator) getLastReward(ctx context.Context, nodeID string, rewardTyp
 	)
 
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("failed to read rewards for %s: %w", nodeID, err)
 	}
 
-	return &Reward{
-		ID:           record.GetString("reward_id"),
-		NodeID:       record.GetString("node_id"),
-		Type:         RewardType(record.GetString("reward_type")),
-		Amount:       MustRecordInt64(record, "amount"),
-		CalculatedAt: record.GetDateTime("calculated_at").Time(),
-	}, nil
+	if len(records) == 0 {
+		return nil, nil
+	}
+
+	return recordToReward(records[0])
 }
 
 // generateRewardID generates a unique reward ID
@@ -293,16 +310,31 @@ func (c *Calculator) generateRewardID(req *RewardCalculationRequest) string {
 	return "reward_" + hex.EncodeToString(hash[:])[:16]
 }
 
-// StoreReward stores a calculated reward in the database
+// StoreReward stores a calculated reward in the database.
+//
+// The row is keyed on distribution_id, the column 1700000001 published and the
+// column every later read filters on, because the id the caller holds is this
+// id. reward_id is not a column of the collection: a key outside the schema is
+// dropped when the record is saved, so writing it stored nothing and left the
+// row unfindable by the id the response carried.
+//
+// The row enters the collection as pending, which is the state the distributor's
+// pending reads select on, and the rates the calculation applied go into
+// metadata so a stored row carries the factors that produced its amount.
 func (c *Calculator) StoreReward(ctx context.Context, reward *Reward) error {
 	collection, err := c.app.Dao().FindCollectionByNameOrId("reward_distributions")
 	if err != nil {
 		return fmt.Errorf("collection not found: %w", err)
 	}
 
+	metadata, err := rewardMetadataJSON(reward)
+	if err != nil {
+		return err
+	}
+
 	record := models.NewRecord(collection)
 
-	record.Set("reward_id", reward.ID)
+	record.Set("distribution_id", reward.ID)
 	record.Set("node_id", reward.NodeID)
 	record.Set("reward_type", string(reward.Type))
 	record.Set("amount", reward.Amount)
@@ -310,14 +342,11 @@ func (c *Calculator) StoreReward(ctx context.Context, reward *Reward) error {
 	record.Set("base_amount", reward.BaseAmount)
 	record.Set("bonus_amount", reward.BonusAmount)
 	record.Set("multiplier", reward.Multiplier)
-	record.Set("calculated_at", reward.CalculatedAt)
-
-	distributedAt := ""
-	if reward.DistributedAt != nil {
-		distributedAt = reward.DistributedAt.Format(time.RFC3339)
-	}
-	record.Set("distributed_at", distributedAt)
-	record.Set("transaction_id", reward.TransactionID)
+	record.Set("calculated_at", dbTime(reward.CalculatedAt))
+	record.Set("distributed_at", "")
+	record.Set("transaction_id", "")
+	record.Set("status", "pending")
+	record.Set("metadata", metadata)
 
 	return c.app.Dao().SaveRecord(record)
 }
