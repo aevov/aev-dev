@@ -244,13 +244,14 @@
 <section>
   <h2>6. Phase 3 — deployment</h2>
   <div class="card phase p3">
+    <p class="lead">Staged locally 2026-12-18: <code>aevovop/deploy/Dockerfile</code> (repo-root context, binds <code>[::]:8090</code> for the 6PN door), <code>fly.aevqoin.toml</code> (app <code>aevqoin-node</code>, no published ports, machines stay running) and <code>aevovop/deploy/DEPLOY-AEVQOIN.md</code> (runbook). The image built and smoke-tested: health 200, wallet and explorer pages 200, tip rising at a 6 s interval, <code>:::8090 LISTEN</code>. Steps 5–8 of the runbook write to shared systems and stay owner-gated.</p>
     <ol class="steps">
-      <li><strong>Run the node.</strong> Fly app or a service behind the local gateway; the PocketBase/SQLite migrations already exist. A fly app keeps it reachable like <code>aevovq3-web</code>.</li>
-      <li><strong>Register the label.</strong> Add the <code>aevqoin.q</code> site entry to the QuantumResonance-Native public tree (or proxy the label to the fly app). The front door already routes generic <code>/&lt;label&gt;.q</code> paths; gateway site registration is the piece to verify first.</li>
+      <li><strong>Run the node.</strong> <em>Staged.</em> Fly app <code>aevqoin-node</code> behind the local gateway; the PocketBase/SQLite migrations already exist. The legacy <code>aevovop/Dockerfile</code> and <code>docker-compose.yml</code> predate the aevip <code>replace</code> directive and do not build; the deploy Dockerfile uses the repo root as context.</li>
+      <li><strong>Register the label.</strong> A <code>handle_path</code> block for <code>/aevqoin.q</code> in the gateway Caddyfile, in the position the drive.q block occupies (candidate-labels :532). Unlike drive.q, the prefix is stripped: the node serves pb_public and its API at root paths, so no base-path baking is needed. The block text is drafted in the runbook.</li>
       <li><strong>Owner gate.</strong> Every fly deploy needs the owner's go-ahead per <code>qns-typebot-brief.md</code>. Stage locally, verify through the door, then deploy on approval.</li>
       <li><strong>Shared-board row.</strong> Before the first write to a shared repo, re-read <code>~/aevovq3-native/docs/CROSS-AGENT-STATUS.md</code>; append a dated row after each landing.</li>
     </ol>
-    <p class="effort">Sizing: days, dominated by verification reads rather than new code.</p>
+    <p class="effort">Sizing: the local half is done (artifacts built and smoke-tested). The remaining half is owner-gated deploys and verification reads.</p>
   </div>
 </section>
 
@@ -281,7 +282,7 @@
     <tr><td>5</td><td>aevip P2P wiring — <em>done, 5c27395 + 867b651</em></td><td>3</td><td>discovery + gossip test across ports (two-node convergence acceptance test; 9 tests under -race, two mutation reads fail)</td></tr>
     <tr><td>6</td><td>Wallet CLI (<code>cmd/</code>) — <em>done, 464b679 + 8e1289a</em></td><td>2</td><td>keygen → sign → broadcast → visible in balance (acceptance test over the real route table; replay/tamper/foreign/unsigned refused 400; two mutation reads fail)</td></tr>
     <tr><td>7</td><td>Web wallet + explorer + <code>/aevqoin.q/api</code> — <em>done locally, d6eaa77 + 05b4b2f + 394ae9b</em></td><td>3, 6</td><td>browser run against a local node on 8190 (wallet generate→fund→send→balance/history, explorer tip 38 / finalized 32, block-detail linkage); serving under the label is the Phase 3 door step</td></tr>
-    <tr><td>8</td><td>Deploy (owner-gated)</td><td>7</td><td>live <code>archive1.web5-q.com/aevqoin.q</code> answers; read-back logged</td></tr>
+    <tr><td>8</td><td>Deploy (owner-gated) — <em>staged locally 2026-12-18: Dockerfile + fly.aevqoin.toml + runbook, image smoke-tested</em></td><td>7</td><td>live <code>archive1.web5-q.com/aevqoin.q</code> answers; read-back logged</td></tr>
   </table>
 </section>
 

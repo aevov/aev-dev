@@ -1,0 +1,44 @@
+# AevQoin node on Fly, modeled on the drive.q web app pattern
+# (/home/baba/aevovq3/build/drive-q-door/fly.web.toml.mut-bak).
+#
+# Run from the aev-dev repo root — the Dockerfile needs the root as its
+# build context (aevovop/go.mod replaces the aevip module with `..`):
+#
+#   fly apps create aevqoin-node        (owner-gated: first write to the org)
+#   fly deploy -c fly.aevqoin.toml      (owner-gated)
+#
+# No [[services.ports]]: the machine publishes nothing and the Fly proxy is
+# not in front. The gateway door on cr8-node3 dials the machine's private
+# IPv6 over 6PN (aevqoin-node.internal resolves to it), which is why the
+# image binds [::]:8090. internal_port must be declared here for the 6PN
+# router to accept the connection (same requirement the dns block records
+# at Caddyfile.frontdoor:652-653).
+app = 'aevqoin-node'
+primary_region = 'iad'
+
+[build]
+  dockerfile = 'aevovop/deploy/Dockerfile'
+
+[env]
+  TZ = 'UTC'
+
+[[services]]
+  protocol      = 'tcp'
+  internal_port = 8090
+  # Machines stay running: with no published port there is no Fly edge to
+  # wake one on a request, so an auto-stopped app reads as connection-
+  # refused at the door instead of cold-starting. A chain node also holds
+  # chain state in pb_data, which an auto-stopped machine loses.
+  auto_stop_machines   = false
+  auto_start_machines  = true
+  min_machines_running = 1
+
+  [services.concurrency]
+    type       = 'connections'
+    hard_limit = 60
+    soft_limit = 45
+
+[[vm]]
+  cpu_kind  = 'shared'
+  cpus      = 1
+  memory_mb = 1024

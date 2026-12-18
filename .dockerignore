@@ -1,0 +1,11 @@
+# Build context for the AevQoin node image is the aev-dev repo root
+# (aevovop consumes the aevip module through `replace ... => ..`).
+# These paths keep runtime data and other lanes' trees out of the image.
+.git
+aevovop/pb_data
+**/node_modules
+*.zip
+*.pdf
+aevovop-dart
+aevovop-js
+aevovop-rust
