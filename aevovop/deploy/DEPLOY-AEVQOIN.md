@@ -1,8 +1,9 @@
 # AevQoin Phase 3 deploy runbook
 
-Status: staged locally. Steps 1-4 are local and run without approval. Steps
-5-8 write to shared systems (the Fly organization, the gateway Caddyfile, the
-public site) and need the owner's explicit go-ahead per `qns-typebot-brief.md`.
+Status: deployed and verified 2026-12-18. Steps 1-4 are local and run without
+approval. Steps 5-8 write to shared systems (the Fly organization, the gateway
+Caddyfile, the public site) and ran under the owner's approval of 2026-12-17
+("go ahead run them in order").
 
 What ships: the `aevovop` PocketBase server — chain node, wallet API,
 explorer API — with the web wallet and block explorer served from `pb_public`
@@ -184,8 +185,37 @@ Rollback: `fly releases undo -a aevqoin-node` reverts the app; restoring
 `/etc/caddy/Caddyfile.bak-aevqoin-2026-12-18T01:21:59Z` and restarting the
 door reverts the label.
 
-## 9. GitHub publish (separate owner gate)
+End-to-end send through the door, 2026-12-18T07:33Z (the step the browser run
+did not cover): registered a recipient wallet via `POST /wallets/create` with
+a CLI-generated public key (address AEVea5074e0725b2310fae20c20d605069f16c1d61a),
+then `POST /wallets/send` 2,500,000 base units from the node's custodial wallet
+AEV4ab1585e48f168eec76b9c0a2470f6df65e2be16. Result: tx tx_43d04c3021c5fb02
+status confirmed, fee 100,000 enforced server-side (the request passes 0;
+`calculateFee` sets it), sender balance 10,000,000 → 7,400,000, recipient
+0 → 2,500,000, mempool empty immediately after, history shows the confirmed
+row. Two findings recorded from this run:
+
+- The credit path requires a wallet row for the receiver: the first attempt
+  (recipient unregistered) was stored with status failed and
+  "failed to credit receiver: wallet not found", and the sender's balance was
+  untouched. A send to an unregistered address fails cleanly rather than
+  half-executing.
+- A wallet-signed send confirms at the ledger level immediately and is not
+  included in any block: blocks 3580-3600 all carry `tx_count` 0 while the
+  tip ran 3589 → 3613. `SubmitWalletTransfer` verifies the signature and
+  nonce, applies the balances via `ConfirmTransaction` and marks the tx
+  confirmed; it does not enter the mempool or the block-inclusion path. The
+  P2P gossip path is what carries wallet transactions into blocks (unit 7's
+  integration test). The explorer therefore shows chain blocks without
+  user sends; the wallet history is the ledger view. This is prototype-depth
+  behavior consistent with the recorded acceptance criteria ("visible in
+  balance"), not a regression introduced by the deploy.
+
+## 9. DONE (2026-12-18) — GitHub publish
 
 The aev-dev working clone's origin is a local checkout that rejects pushes to
-main. Publishing the session's commits to `https://github.com/aevov/aev-dev`
-is a separate owner decision, not part of this deploy.
+main. Publishing went to `https://github.com/aevov/aev-dev` by URL under the
+owner's approval: bdf3b68..6f2b812 (23 commits, all lane-owned, fast-forward
+verified with `git merge-base --is-ancestor` against the fetched tip) plus the
+record commits 2f664c3 and this one; read-back 2f664c3b4ac8 for the first
+push.
