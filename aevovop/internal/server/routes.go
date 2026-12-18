@@ -24,8 +24,11 @@ func RegisterCustomRoutes(app *pocketbase.PocketBase, e *core.ServeEvent, chainN
 	// node leaves the wallet API ledger-only.
 	rewardsHandlers.SetInclusionSink(chainNode)
 
-	// API group for custom AevovOP endpoints
+	// API group for custom AevovOP endpoints. The token gate is off while
+	// AEVQOIN_API_TOKEN is unset; when set it guards the spend-capable
+	// wallet, rewards and staking writes (see auth_middleware.go).
 	api := e.Router.Group("/api/aevovop")
+	api.Use(tokenGate())
 
 	// Pattern endpoints
 	api.POST("/patterns/extract", patternHandlers.Extract)

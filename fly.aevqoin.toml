@@ -19,6 +19,18 @@ primary_region = 'iad'
 [build]
   dockerfile = 'aevovop/deploy/Dockerfile'
 
+# Persistent chain state. PocketBase writes ./pb_data next to the binary
+# (/app/pb_data), which was ephemeral across redeploys before this mount:
+# each redeploy reset the chain to genesis and removed every wallet. The
+# app runs one machine because two machines would be two divergent chains,
+# and a volume attaches to one machine. Top-level [[mounts]] with
+# source/destination is the fly.toml form; [[services.mounts]] is not
+# applied (measured 2026-12-18: the volume stayed unattached and the chain
+# reset across a machine restart).
+[[mounts]]
+  source      = 'aevqoin_data'
+  destination = '/app/pb_data'
+
 [env]
   TZ = 'UTC'
 

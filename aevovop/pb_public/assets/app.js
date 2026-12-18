@@ -3,8 +3,29 @@
 // string at 6 decimals, or a plain count. Nothing here is a price per AQ.
 
 const API = "api/aevovop";
+const TOKEN_KEY = "aevqoin_api_token";
 
 function el(id) { return document.getElementById(id); }
+
+// The node API token is stored in this browser only. It is never embedded in
+// the served page, so a page visitor does not inherit spend authority.
+function getToken() {
+  try { return localStorage.getItem(TOKEN_KEY) || ""; } catch (e) { return ""; }
+}
+
+function setToken(t) {
+  try {
+    if (t) localStorage.setItem(TOKEN_KEY, t);
+    else localStorage.removeItem(TOKEN_KEY);
+  } catch (e) { /* storage unavailable: token stays in the field for this page load */ }
+}
+
+function authHeaders(extra) {
+  const h = extra || {};
+  const t = getToken();
+  if (t) h["Authorization"] = "Bearer " + t;
+  return h;
+}
 
 function esc(s) {
   return String(s == null ? "" : s)
@@ -13,7 +34,7 @@ function esc(s) {
 }
 
 async function getJSON(path) {
-  const r = await fetch(API + path, { headers: { Accept: "application/json" } });
+  const r = await fetch(API + path, { headers: authHeaders({ Accept: "application/json" }) });
   const text = await r.text();
   let body = null;
   try { body = text ? JSON.parse(text) : null; } catch (e) { body = text; }
@@ -27,7 +48,7 @@ async function getJSON(path) {
 async function postJSON(path, payload) {
   const r = await fetch(API + path, {
     method: "POST",
-    headers: { "Content-Type": "application/json", Accept: "application/json" },
+    headers: authHeaders({ "Content-Type": "application/json", Accept: "application/json" }),
     body: JSON.stringify(payload || {}),
   });
   const text = await r.text();

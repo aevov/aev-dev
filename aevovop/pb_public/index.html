@@ -19,6 +19,20 @@
 <main>
   <div class="notice info" id="intro" style="display:none"></div>
 
+  <!-- Node API token: required when the node runs with AEVQOIN_API_TOKEN set -->
+  <section class="card" id="card-token">
+    <h2><span class="dot amber"></span> Node API token</h2>
+    <p class="dim small">Spend-capable endpoints (custodial wallet, send, funding, recipient registration) require a bearer token when the node sets AEVQOIN_API_TOKEN. The token is kept in this browser only and is never embedded in the page. Balance, history and explorer reads stay open.</p>
+    <div class="row" style="margin-top:0.8rem">
+      <div>
+        <label for="api-token">Bearer token</label>
+        <input type="password" id="api-token" placeholder="paste the node API token" autocomplete="off">
+      </div>
+      <button class="ghost" id="btn-token-save">Save token</button>
+      <button class="ghost" id="btn-token-clear">Clear</button>
+    </div>
+  </section>
+
   <!-- No wallet yet -->
   <section class="card" id="card-empty" style="display:none">
     <h2><span class="dot teal"></span> No wallet on this node</h2>
@@ -243,6 +257,16 @@ async function init() {
   el("btn-copy").addEventListener("click", copyAddr);
   el("btn-fund").addEventListener("click", fund);
   el("btn-send").addEventListener("click", send);
+  el("btn-token-save").addEventListener("click", () => {
+    setToken(el("api-token").value.trim());
+    showNotice("intro", "info", getToken() ? "Token saved in this browser." : "Token field is empty; nothing saved.");
+  });
+  el("btn-token-clear").addEventListener("click", () => {
+    setToken("");
+    el("api-token").value = "";
+    showNotice("intro", "info", "Token cleared from this browser.");
+  });
+  el("api-token").value = getToken();
   try {
     const w = await getJSON("/wallets/custodial");
     renderWallet(w.address);
@@ -250,6 +274,8 @@ async function init() {
     if (e.status === 404) {
       el("card-empty").style.display = "block";
       showNotice("intro", "info", "No wallet on this node yet. Generate or restore one.");
+    } else if (e.status === 401) {
+      showNotice("intro", "err", "The node requires an API token. Paste it in the Node API token card above and save it.");
     } else {
       showNotice("intro", "err", "Could not reach the node wallet API: " + e.message);
     }

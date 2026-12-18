@@ -306,3 +306,118 @@ is reachable through the door once the door stops hanging.
 Rollback: `fly releases undo -a aevqoin-node` reverts to the pre-fix image
 (deployment-01MA3CF0BQM4XNHPAHM51ZEKP3). The door rollback in section 8 is
 unrelated and was not touched.
+
+## 12. Phase 4 — API auth gate and persistent volume (2026-12-18, owner-approved)
+
+The owner approved the Phase 4 plan ("go with your defaults, implement it",
+then "finalize phase 4 asap"): a bearer-token gate on the spend-capable
+endpoints and a persistent volume for the wallet database. Both are deployed
+and verified on the live node.
+
+### Auth gate
+
+`internal/server/auth_middleware.go` adds `tokenGate` to the `/api/aevovop`
+group in `RegisterCustomRoutes`. When env `AEVQOIN_API_TOKEN` is non-empty it
+requires `Authorization: Bearer <token>` (constant-time compare) on the route
+prefixes `wallets/custodial`, `wallets/send`, `wallets/transfer`,
+`wallets/create`, `wallets/dev`, and non-GET `rewards`/`stakes`. Chain reads,
+balance, transaction history, `transactions/:id` and the explorer stay public.
+An unset or empty token leaves the gate off, so local development and the test
+suite are unaffected. Unit tests in `auth_middleware_test.go` cover the off
+case, missing/wrong/bare-token 401s, correct and lowercase-scheme 200s, and
+the public-read pass-throughs.
+
+Frontend: `pb_public/index.html` carries a "Node API token" card (password
+input, Save/Clear); `pb_public/assets/app.js` stores the token in
+localStorage under `aevqoin_api_token` and attaches the header in both fetch
+wrappers. The token is never embedded in the served page. Browser-verified
+against a local node with the token set: no token -> the 401 notice "The node
+requires an API token..."; wrong token -> the same notice with the field
+prefilled; Save (JS-dispatched click) -> "Token saved in this browser.";
+correct token -> the API answers and the page shows "No wallet on this node
+yet."
+
+Local curl verification with `AEVQOIN_API_TOKEN` set: `POST /wallets/send`
+401 without and with a wrong token, 400 with the correct one (gate passed; the
+fresh node had no custodial wallet); `GET /wallets/custodial` 401 without, 404
+with; `GET /chain/tip` 200; balance read 404 (reachable); `POST
+/rewards/calculate` 401; `GET /rewards/history/:nodeID` reachable.
+
+### Token handling
+
+The token is a 64-hex-char random value set via `fly secrets set
+AEVQOIN_API_TOKEN=...` on app `aevqoin-node`. The canonical copy lives at
+`/home/baba/Documents/Qoder/2026-12-17/67fcb325/aevqoin-api-token.txt`
+(mode 600), outside the repo. It was rotated once on 2026-12-18 because
+`fly ssh console` echoes the received command lines into the session
+transcript, so a token passed through ssh for verification lands in the
+session log; the file is re-generated and the secret re-set whenever that
+matters. Rotation is `openssl rand -hex 32` into the file, `fly secrets set`,
+then a machine restart to pick the new value up.
+
+### Persistent volume
+
+Volume `aevqoin_data` (1 GB, iad, encrypted, `vol_vld516125modmxm4`) created
+with `fly volumes create aevqoin_data --size 1 -a aevqoin-node --region iad
+--yes`.
+
+The first attempt wrote the mount as `[[services.mounts]]` with `mount_point`
+inside `[[services]]`. The deploy accepted the config, rebuilt the image and
+started, but no mount was applied: `fly volumes list` showed the volume
+unattached and a machine restart reset both the wallet (404) and the chain
+(height 1). The fly.toml form is a top-level `[[mounts]]` array with `source`
+and `destination` (docs.fly.io/reference/configuration; the volumes quick
+start shows `[mounts] source = "myapp_data" destination = "/data"`). After the
+correction the deploy created machine `784e2930f11668` with the volume
+attached (the old machine `286565d4a460e8` was replaced; the trailing "lease
+not found" on lease clearing is benign).
+
+### Persistence proof
+
+Custodial wallet `AEVc4a838071d8ee911441ca1aa3a6c884622447113` generated on
+the volume-attached machine and funded 10 AQ (10,000,000 base units) through
+the token-gated `dev/fund`. After two machine restarts (one for the mount
+test, one for the token rotation) the balance still reads 10,000,000 with
+`last_updated` unchanged at 2026-12-18T11:28:54.393Z, and
+`GET /wallets/custodial` with the token returns the same address. The wallet
+database survives restarts now; before the volume it did not.
+
+Limitation recorded, not fixed: `chain.Chain` is in-memory
+(`internal/chain/chain.go:10` states it). Block history resets to genesis on
+every restart — the tip read right after a restart shows a fresh chain
+(finalized height -5 at height 1). The volume persists the wallet and ledger
+database, not the block history. Persisting the chain is a separate change.
+
+### Live gate verification on the deployed machine
+
+On `784e2930f11668` via `fly ssh console` (busybox wget): `POST
+/wallets/send` without a token -> 401; with the token -> the gate passes (400
+on an empty body, i.e. handler-level validation); `GET /wallets/custodial`
+with the token -> 200 with the persisted wallet; `GET /chain/tip` and the
+balance read are public. The 401 body is the PocketBase-shaped
+`{"code":401,"message":"Missing or invalid API token.","data":{}}`.
+
+Money check: the UI prints base-unit counts and AQ amounts only; no surface
+carries a price per AQ.
+
+Door state during this work (measured, not assumed): the door was hanging for
+every label at the start of the session (section 11) and recovered partway
+through it, slowly. The root `https://archive1.web5-q.com/` answered 200
+immediately; `/aevqoin.q/api/health` needed a 60 s timeout where 15 s probes
+had timed out, and `/drive.q/api/empress/ping` still read 000 at 15 s from
+this host while another lane's board row at 11:24:55Z recorded it 200 — the
+door's 6PN path to fly is slow or intermittent, which is door-side and was not
+introduced or changed by this deploy. Through-door verification with generous
+timeouts then passed in full: `/aevqoin.q/` 200 at 12,014 B (the wallet page
+now carries the token card; section 8 measured 10,396 B before it),
+`/aevqoin.q/explorer.html` 200 at 12,972 B, `/aevqoin.q/api/aevovop/chain/tip`
+200 with finalized height 46, health headers `x-q3-aevqoin: aevqoin-node:8090`
+and `x-q3-orbital: q3-arch-01`, `POST /aevqoin.q/api/aevovop/wallets/send`
+401 without a token and 400 "To and a positive amount_base are required." with
+the token (gate passed, handler validation reached). The auth gate therefore
+applies through the door exactly as it does on the machine.
+
+Rollback: `fly releases undo -a aevqoin-node` reverts the app release; deleting
+the `[[mounts]]` block from `fly.aevqoin.toml` and redeploying returns pb_data
+to ephemeral; `fly secrets` has no read-back, so a lost token means generating
+a new one and re-setting it.
