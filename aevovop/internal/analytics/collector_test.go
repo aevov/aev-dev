@@ -44,7 +44,7 @@ func bootstrapApp(t *testing.T) *pocketbase.PocketBase {
 // seedRegistryNode writes one neurosymbolic_nodes row with the same fields and
 // the same field names validators.Registry.EnsureNetworkNode writes, so the test
 // reads the collection the running node produces rather than one invented here.
-func seedRegistryNode(t *testing.T, app *pocketbase.PocketBase, nodeID, status string) {
+func seedRegistryNode(t *testing.T, app *pocketbase.PocketBase, nodeID, status string, reputation float64) {
 	t.Helper()
 
 	collection, err := app.Dao().FindCollectionByNameOrId("neurosymbolic_nodes")
@@ -58,7 +58,7 @@ func seedRegistryNode(t *testing.T, app *pocketbase.PocketBase, nodeID, status s
 	record.Set("public_key", strings.Repeat("ab", 32))
 	record.Set("capabilities", `["block_vote"]`)
 	record.Set("metadata", `{"validator_id":"`+nodeID+`"}`)
-	record.Set("reputation_score", 50)
+	record.Set("reputation_score", reputation)
 	record.Set("total_validations", 0)
 	record.Set("successful_validations", 0)
 	record.Set("rewards_earned", 0)
@@ -70,46 +70,70 @@ func seedRegistryNode(t *testing.T, app *pocketbase.PocketBase, nodeID, status s
 	}
 }
 
-// TestNodeMetricsRefusesARegisteredNode pins the first defect: the collector
-// reads a collection named network_nodes, and no migration creates one. A node
-// that is registered and online therefore has no metrics, and the public
-// endpoint answers 404 for it.
-func TestNodeMetricsRefusesARegisteredNode(t *testing.T) {
+// TestNodeMetricsReadsARegisteredNode: a node the registry holds has metrics,
+// and the two fields the collector reads from the row come from the columns the
+// registry writes. Before the correction this refused every node, because the
+// collector read a collection named network_nodes that no migration creates.
+func TestNodeMetricsReadsARegisteredNode(t *testing.T) {
 	app := bootstrapApp(t)
 	ctx := context.Background()
-	seedRegistryNode(t, app, "val_charactest00000000000000000000000000", "online")
+	seedRegistryNode(t, app, "val_acceptance000000000000000000000000000", "online", 50)
 
 	c := NewCollector(app, DefaultCollectorConfig())
 
-	metrics, err := c.GetNodeMetrics(ctx, "val_charactest00000000000000000000000000")
-	if err == nil {
-		t.Fatalf("expected a refusal for a registered node, got metrics %+v", metrics)
+	metrics, err := c.GetNodeMetrics(ctx, "val_acceptance000000000000000000000000000")
+	if err != nil {
+		t.Fatalf("GetNodeMetrics on a registered node: %v", err)
 	}
-	if !strings.Contains(err.Error(), "node not found") {
-		t.Errorf("refusal does not name the missing node: %v", err)
+	if metrics.NodeID != "val_acceptance000000000000000000000000000" {
+		t.Errorf("node_id = %q, want the registered id", metrics.NodeID)
+	}
+	if metrics.ReputationScore != 50 {
+		t.Errorf("reputation_score = %v, want 50 from the registry row", metrics.ReputationScore)
+	}
+	if metrics.LastSeen.IsZero() {
+		t.Error("last_seen is zero, so the collector did not read last_heartbeat")
 	}
 }
 
-// TestNodeCountRefusesAnEmptyStatusFilter pins the second cause on its own. The
-// filter here is not empty, so the refusal cannot be the DAO's empty-filter
-// check; it can only be the collection name.
-func TestNodeCountRefusesAnEmptyStatusFilter(t *testing.T) {
+// TestNodeCountCountsRegistryNodes: the count reads the collection the registry
+// writes, and the count of every row is not refused. Before the correction both
+// failed, the first on the collection name and the second on the empty filter.
+func TestNodeCountCountsRegistryNodes(t *testing.T) {
 	app := bootstrapApp(t)
 	ctx := context.Background()
-	seedRegistryNode(t, app, "val_charactest00000000000000000000000000", "online")
+	seedRegistryNode(t, app, "val_acceptance000000000000000000000000000", "online", 50)
+	seedRegistryNode(t, app, "val_acceptance000000000000000000000000001", "offline", 30)
+	seedRegistryNode(t, app, "val_acceptance000000000000000000000000002", "suspended", 10)
 
 	c := NewCollector(app, DefaultCollectorConfig())
 
-	count, err := c.getNodeCount(ctx, "online")
-	if err == nil {
-		t.Fatalf("expected a refusal, got count %d", count)
+	cases := []struct {
+		status string
+		want   int
+	}{
+		{"", 3},
+		{"online", 1},
+		{"offline", 1},
+		{"suspended", 1},
+		{"maintenance", 0},
+	}
+	for _, tc := range cases {
+		got, err := c.getNodeCount(ctx, tc.status)
+		if err != nil {
+			t.Fatalf("getNodeCount(%q): %v", tc.status, err)
+		}
+		if got != tc.want {
+			t.Errorf("getNodeCount(%q) = %d, want %d", tc.status, got, tc.want)
+		}
 	}
 }
 
-// TestEmptyFilterIsRefusedByTheDAO pins the third defect independently of the
-// first: the DAO refuses an empty filter expression even against a collection
-// that exists. getNodeCount with no status and getTopNodes both build one, so
-// both fail whatever the collection name is.
+// TestEmptyFilterIsRefusedByTheDAO pins the constraint the count and list
+// predicates exist to satisfy: PocketBase refuses an empty filter expression even
+// against a collection that exists. If this stops holding, the predicates in
+// getNodeCount and getTopNodes are dead weight; if the DAO starts refusing a
+// predicate that holds for every row, those functions fail again.
 func TestEmptyFilterIsRefusedByTheDAO(t *testing.T) {
 	app := bootstrapApp(t)
 
@@ -120,21 +144,48 @@ func TestEmptyFilterIsRefusedByTheDAO(t *testing.T) {
 	if !strings.Contains(err.Error(), "invalid or empty filter expression") {
 		t.Errorf("refusal does not name the empty filter: %v", err)
 	}
+
+	counted, err := app.Dao().FindRecordsByFilter("neurosymbolic_nodes", "id != ''", "", 10, 0)
+	if err != nil {
+		t.Fatalf("the DAO refuses the predicate used for an all-row count: %v", err)
+	}
+	if len(counted) != 0 {
+		t.Errorf("empty database counted %d rows, want 0", len(counted))
+	}
 }
 
-// TestTopNodesRefusesAnEmptyFilter pins getTopNodes, which always builds an
-// empty filter, so the dashboard's top-node list and the top-performers
-// endpoint both fail.
-func TestTopNodesRefusesAnEmptyFilter(t *testing.T) {
+// TestTopNodesListsRegistryNodesByReputation: the dashboard's top-node list and
+// the top-performers endpoint read rows sorted by descending reputation. Before
+// the correction getTopNodes built an empty filter and was refused.
+func TestTopNodesListsRegistryNodesByReputation(t *testing.T) {
 	app := bootstrapApp(t)
 	ctx := context.Background()
-	seedRegistryNode(t, app, "val_charactest00000000000000000000000000", "online")
+	seedRegistryNode(t, app, "val_acceptance000000000000000000000000002", "online", 10)
+	seedRegistryNode(t, app, "val_acceptance000000000000000000000000000", "online", 80)
+	seedRegistryNode(t, app, "val_acceptance000000000000000000000000001", "online", 45)
 
 	c := NewCollector(app, DefaultCollectorConfig())
 
 	nodes, err := c.getTopNodes(ctx, 10)
-	if err == nil {
-		t.Fatalf("expected a refusal, got %d nodes", len(nodes))
+	if err != nil {
+		t.Fatalf("getTopNodes: %v", err)
+	}
+	if len(nodes) != 3 {
+		t.Fatalf("top nodes = %d, want 3", len(nodes))
+	}
+
+	want := []string{
+		"val_acceptance000000000000000000000000000",
+		"val_acceptance000000000000000000000000001",
+		"val_acceptance000000000000000000000000002",
+	}
+	for i, id := range want {
+		if nodes[i].NodeID != id {
+			t.Errorf("top nodes[%d] = %q, want %q", i, nodes[i].NodeID, id)
+		}
+	}
+	if nodes[0].ReputationScore != 80 {
+		t.Errorf("top reputation = %v, want 80", nodes[0].ReputationScore)
 	}
 }
 

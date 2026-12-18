@@ -153,7 +153,7 @@ func (c *Collector) GetNodeMetrics(ctx context.Context, nodeID string) (*NodeMet
 
 	// Get node info from database
 	record, err := c.app.Dao().FindFirstRecordByFilter(
-		"network_nodes",
+		"neurosymbolic_nodes",
 		"node_id = {:nodeID}",
 		map[string]interface{}{"nodeID": nodeID},
 	)
@@ -163,7 +163,7 @@ func (c *Collector) GetNodeMetrics(ctx context.Context, nodeID string) (*NodeMet
 	}
 
 	metrics.ReputationScore = record.GetFloat("reputation_score")
-	metrics.LastSeen = record.GetDateTime("last_seen").Time()
+	metrics.LastSeen = record.GetDateTime("last_heartbeat").Time()
 
 	// Get request count
 	requestCount, _ := c.getMetricValueWithLabel(ctx, "node_requests", CategoryNode, "node_id", nodeID, AggregationSum)
@@ -465,15 +465,17 @@ func (c *Collector) getRecentRate(ctx context.Context, name string, category Met
 }
 
 func (c *Collector) getNodeCount(ctx context.Context, status string) (int, error) {
-	filter := ""
+	// The DAO refuses an empty filter expression, so counting every row
+	// carries a predicate that holds for all of them.
+	filter := "id != ''"
 	params := map[string]interface{}{}
 
 	if status != "" {
-		filter = "status = {:status}"
+		filter = "id != '' && status = {:status}"
 		params["status"] = status
 	}
 
-	records, err := c.app.Dao().FindRecordsByFilter("network_nodes", filter, "", 10000, 0, params)
+	records, err := c.app.Dao().FindRecordsByFilter("neurosymbolic_nodes", filter, "", 10000, 0, params)
 	if err != nil {
 		return 0, err
 	}
@@ -484,7 +486,7 @@ func (c *Collector) getNodeCount(ctx context.Context, status string) (int, error
 func (c *Collector) getStakeCount(ctx context.Context, includeUnstaked bool) (int, error) {
 	filter := "unstaked_at = ''"
 	if includeUnstaked {
-		filter = ""
+		filter = "id != ''"
 	}
 
 	records, err := c.app.Dao().FindRecordsByFilter("stakes", filter, "", 10000, 0)
@@ -534,8 +536,8 @@ func (c *Collector) getTotalRewardsForNode(ctx context.Context, nodeID string) (
 
 func (c *Collector) getTopNodes(ctx context.Context, limit int) ([]*NodeMetrics, error) {
 	records, err := c.app.Dao().FindRecordsByFilter(
-		"network_nodes",
-		"",
+		"neurosymbolic_nodes",
+		"id != ''",
 		"-reputation_score",
 		limit,
 		0,
