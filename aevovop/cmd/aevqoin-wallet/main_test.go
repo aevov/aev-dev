@@ -5,12 +5,14 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/aevov/aevovop/internal/rewards"
 	"github.com/aevov/aevovop/internal/server"
@@ -50,7 +52,7 @@ func newTestNode(t *testing.T) (*pocketbase.PocketBase, *httptest.Server) {
 	if err != nil {
 		t.Fatalf("init api: %v", err)
 	}
-	if err := server.RegisterCustomRoutes(app, &core.ServeEvent{App: app, Router: e}); err != nil {
+	if err := server.RegisterCustomRoutes(app, &core.ServeEvent{App: app, Router: e}, nil); err != nil {
 		t.Fatalf("register routes: %v", err)
 	}
 	ts := httptest.NewServer(e)
@@ -535,5 +537,141 @@ func TestWalletUIRestoreCustodial(t *testing.T) {
 	if code := postExpectingRefusal(t, nodeURL+"/api/aevovop/wallets/custodial/restore",
 		map[string]string{"backup_b64": "not-base64!!"}); code != http.StatusBadRequest {
 		t.Errorf("non-base64 restore status = %d, want 400", code)
+	}
+}
+
+// TestWalletSendIsIncludedInBlock grades the block-inclusion path: a wallet
+// CLI send is confirmed at the ledger level and then carried into a chain
+// block. The producer emits on a 6-second cadence, so the test polls the
+// sender's history until the transfer records a block height, then reads that
+// block from the explorer API and asserts its tx_hashes carry the transfer's
+// ledger hash.
+func TestWalletSendIsIncludedInBlock(t *testing.T) {
+	// Reserve a free TCP port so this test's gossip node never collides with a
+	// node on the default port.
+	ln, err := net.ListenTCP("tcp", &net.TCPAddr{IP: net.ParseIP("127.0.0.1")})
+	if err != nil {
+		t.Fatalf("reserve port: %v", err)
+	}
+	listenTCP := ln.Addr().String()
+	ln.Close()
+
+	t.Setenv("AEVQOIN_LISTEN_TCP", listenTCP)
+	t.Setenv("AEVQOIN_NODE_ID", "block-inclusion-test")
+
+	app := pocketbase.NewWithConfig(pocketbase.Config{DefaultDataDir: t.TempDir()})
+	if err := app.Bootstrap(); err != nil {
+		t.Fatalf("bootstrap: %v", err)
+	}
+	runner, err := migrate.NewRunner(app.DB(), pbmigrations.AppMigrations)
+	if err != nil {
+		t.Fatalf("migration runner: %v", err)
+	}
+	if _, err := runner.Up(); err != nil {
+		t.Fatalf("apply migrations: %v", err)
+	}
+
+	e, err := apis.InitApi(app)
+	if err != nil {
+		t.Fatalf("init api: %v", err)
+	}
+
+	chainService, err := server.NewChainService()
+	if err != nil {
+		t.Fatalf("chain service: %v", err)
+	}
+	if err := chainService.Start(); err != nil {
+		t.Fatalf("chain service start: %v", err)
+	}
+	t.Cleanup(func() { _ = chainService.Stop() })
+
+	if err := server.RegisterCustomRoutes(app, &core.ServeEvent{App: app, Router: e}, chainService.Node()); err != nil {
+		t.Fatalf("register custom routes: %v", err)
+	}
+	if err := server.RegisterExplorerRoutes(&core.ServeEvent{App: app, Router: e}, chainService.Node()); err != nil {
+		t.Fatalf("register explorer routes: %v", err)
+	}
+
+	ts := httptest.NewServer(e)
+	t.Cleanup(ts.Close)
+	nodeURL := ts.URL
+
+	// Sender and recipient wallets, registered on the node.
+	senderKSPath := filepath.Join(t.TempDir(), "sender.json")
+	if err := runKeygen([]string{"--keystore", senderKSPath}); err != nil {
+		t.Fatalf("keygen sender: %v", err)
+	}
+	senderKS, err := walletstore.Load(senderKSPath)
+	if err != nil {
+		t.Fatalf("load sender: %v", err)
+	}
+	recipientKSPath := filepath.Join(t.TempDir(), "recipient.json")
+	if err := runKeygen([]string{"--keystore", recipientKSPath}); err != nil {
+		t.Fatalf("keygen recipient: %v", err)
+	}
+	recipientKS, err := walletstore.Load(recipientKSPath)
+	if err != nil {
+		t.Fatalf("load recipient: %v", err)
+	}
+
+	createWallet(t, nodeURL, senderKS.PublicKey)
+	createWallet(t, nodeURL, recipientKS.PublicKey)
+
+	funded := int64(10 * rewards.BaseUnitsPerAEV)
+	wm := rewards.NewWalletManager(app)
+	if err := wm.UpdateBalance(context.Background(), senderKS.Address, funded, false); err != nil {
+		t.Fatalf("fund sender: %v", err)
+	}
+
+	// Send 1 AEV from the CLI keystore.
+	if err := runSend([]string{
+		"--keystore", senderKSPath,
+		"--node", nodeURL,
+		"--to", recipientKS.Address,
+		"--amount", "1",
+	}); err != nil {
+		t.Fatalf("send: %v", err)
+	}
+
+	// Poll the sender's history until the transfer carries a block height.
+	var tx rewards.Transaction
+	deadline := time.Now().Add(30 * time.Second)
+	for {
+		var hist struct {
+			Transactions []rewards.Transaction `json:"transactions"`
+		}
+		if err := getJSON(nodeURL+"/api/aevovop/wallets/"+senderKS.Address+"/transactions?limit=10", &hist); err != nil {
+			t.Fatalf("GET history: %v", err)
+		}
+		if len(hist.Transactions) == 1 {
+			tx = hist.Transactions[0]
+			if tx.BlockHeight > 0 {
+				break
+			}
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("transfer never carried a block height; last row %+v", tx)
+		}
+		time.Sleep(500 * time.Millisecond)
+	}
+
+	// The block at the recorded height carries the transfer's ledger hash.
+	var block struct {
+		Height   int64    `json:"height"`
+		TxHashes []string `json:"tx_hashes"`
+	}
+	blockURL := nodeURL + "/api/aevovop/chain/blocks/" + strconv.FormatInt(tx.BlockHeight, 10)
+	if err := getJSON(blockURL, &block); err != nil {
+		t.Fatalf("GET block: %v", err)
+	}
+	found := false
+	for _, h := range block.TxHashes {
+		if h == tx.Hash {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("block %d tx_hashes %v does not carry the transfer hash %s", tx.BlockHeight, block.TxHashes, tx.Hash)
 	}
 }

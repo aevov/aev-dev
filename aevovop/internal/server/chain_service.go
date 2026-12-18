@@ -21,9 +21,10 @@ import (
 // grows locally, which is what a browser run against a local node reads.
 //
 // This is prototype-depth consensus, consistent with the aev-dev record. The
-// producer emits empty blocks (no transactions, score 50.0, no contribution
-// proofs) on the cadence; wallet transfers travel through the database-backed
-// wallet API, not through this node's mempool.
+// producer emits blocks on the cadence: mempool transactions first, then any
+// confirmed wallet transfers pushed onto the node's ledger inclusion queue by
+// the wallet API. The queue's hashes join the block's TxHashes, and each
+// wallet transaction records the height that carried it.
 type ChainService struct {
 	node   *p2p.Node
 	cancel context.CancelFunc
@@ -118,7 +119,9 @@ func (s *ChainService) Start() error {
 	return nil
 }
 
-// produceLoop appends one empty block every chain interval until stopped.
+// produceLoop appends one block every chain interval until stopped. Each
+// block carries the mempool transactions plus whatever the wallet API pushed
+// onto the node's ledger inclusion queue in the meantime.
 func (s *ChainService) produceLoop(ctx context.Context) {
 	defer close(s.done)
 	interval := chain.DefaultConfig().BlockInterval

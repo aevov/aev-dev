@@ -4,6 +4,7 @@ import (
 	"log"
 	"os"
 
+	"github.com/aevov/aevovop/internal/p2p"
 	"github.com/aevov/aevovop/internal/server"
 	_ "github.com/aevov/aevovop/migrations"
 	"github.com/labstack/echo/v5"
@@ -70,9 +71,15 @@ func main() {
 		Automigrate: true,
 	})
 
-	// Register custom routes
+	// Register custom routes. When the chain service is available, its node
+	// receives confirmed wallet transfers for block inclusion; without it the
+	// wallet API runs ledger-only.
+	var chainNode *p2p.Node
+	if chainService != nil {
+		chainNode = chainService.Node()
+	}
 	app.OnBeforeServe().Add(func(e *core.ServeEvent) error {
-		return server.RegisterCustomRoutes(app, e)
+		return server.RegisterCustomRoutes(app, e, chainNode)
 	})
 
 	// Start the application

@@ -7,7 +7,7 @@ import (
 	"github.com/pocketbase/pocketbase/core"
 )
 
-func RegisterCustomRoutes(app *pocketbase.PocketBase, e *core.ServeEvent) error {
+func RegisterCustomRoutes(app *pocketbase.PocketBase, e *core.ServeEvent, chainNode *p2p.Node) error {
 	// Initialize handlers
 	patternHandlers := handlers.NewPatternHandlers(app)
 	inferenceHandlers := handlers.NewInferenceHandlers(app)
@@ -18,6 +18,11 @@ func RegisterCustomRoutes(app *pocketbase.PocketBase, e *core.ServeEvent) error 
 	analyticsHandlers := handlers.NewAnalyticsHandlers(app)
 	modelHandlers := handlers.NewModelHandlers(app)
 	securityHandlers := handlers.NewSecurityHandlers(app)
+
+	// Confirmed wallet transfers join the chain node's ledger inclusion
+	// queue so blocks record the height that carried each transfer. A nil
+	// node leaves the wallet API ledger-only.
+	rewardsHandlers.SetInclusionSink(chainNode)
 
 	// API group for custom AevovOP endpoints
 	api := e.Router.Group("/api/aevovop")

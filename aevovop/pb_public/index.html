@@ -86,7 +86,7 @@
 
     <div class="card">
       <h2><span class="dot teal"></span> History</h2>
-      <div id="hist-wrap"><table><thead><tr><th>Time</th><th>Type</th><th>From</th><th>To</th><th class="num">Amount (AQ)</th><th class="num">Fee</th><th>Status</th></tr></thead><tbody id="hist-body"><tr><td colspan="7" class="dim">Loading…</td></tr></tbody></table></div>
+      <div id="hist-wrap"><table><thead><tr><th>Time</th><th>Type</th><th>From</th><th>To</th><th class="num">Amount (AQ)</th><th class="num">Fee</th><th>Status</th><th>Block</th></tr></thead><tbody id="hist-body"><tr><td colspan="8" class="dim">Loading…</td></tr></tbody></table></div>
     </div>
   </section>
 </main>
@@ -143,12 +143,13 @@ async function loadHistory() {
     const rows = await getJSON("/wallets/" + encodeURIComponent(currentAddress) + "/transactions?limit=25");
     const list = Array.isArray(rows) ? rows : (rows && rows.transactions) || [];
     if (!list.length) {
-      body.innerHTML = '<tr><td colspan="7" class="dim">No transactions yet.</td></tr>';
+      body.innerHTML = '<tr><td colspan="8" class="dim">No transactions yet.</td></tr>';
       return;
     }
     body.innerHTML = list.map(t => {
       const time = t.created_at ? new Date(t.created_at).toISOString().replace("T", " ").slice(0, 19) + "Z" : "—";
       const cls = t.status === "confirmed" ? "ok" : (t.status === "failed" ? "err" : "pend");
+      const blk = t.block_height > 0 ? "#" + t.block_height : "pending";
       return "<tr>" +
         "<td class='num small'>" + esc(time) + "</td>" +
         "<td>" + esc(t.type || "—") + "</td>" +
@@ -157,10 +158,11 @@ async function loadHistory() {
         "<td class='num'>" + fmtAEV(t.amount) + "</td>" +
         "<td class='num dim'>" + fmtAEV(t.fee) + "</td>" +
         "<td><span class='badge " + cls + "'>" + esc(t.status || "—") + "</span></td>" +
+        "<td class='num small'>" + esc(blk) + "</td>" +
         "</tr>";
     }).join("");
   } catch (e) {
-    body.innerHTML = '<tr><td colspan="7" class="dim">History read failed: ' + esc(e.message) + "</td></tr>";
+    body.innerHTML = '<tr><td colspan="8" class="dim">History read failed: ' + esc(e.message) + "</td></tr>";
   }
 }
 

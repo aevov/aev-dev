@@ -21,6 +21,17 @@ type TransactionManager struct {
 	walletManager *WalletManager
 	config        *RewardConfig
 	treasury      *signing.KeyPair
+	// inclusionSink routes a confirmed wallet transaction into block
+	// inclusion. The server wiring installs it when a chain node exists;
+	// without it, wallet transactions confirm in the ledger only.
+	inclusionSink func(tx *Transaction)
+}
+
+// SetInclusionSink installs the callback that queues a confirmed wallet
+// transaction for block inclusion. It is called once per wallet transfer,
+// after the transfer has been confirmed.
+func (tm *TransactionManager) SetInclusionSink(fn func(tx *Transaction)) {
+	tm.inclusionSink = fn
 }
 
 // NewTransactionManager creates a new transaction manager
@@ -346,6 +357,25 @@ func (tm *TransactionManager) updateTransactionStatus(ctx context.Context, trans
 		record.Set("fail_reason", failReason)
 	}
 
+	return tm.app.Dao().SaveRecord(record)
+}
+
+// MarkTransactionIncluded records the block height that carries a
+// transaction. The inclusion path calls it once a block containing the
+// transaction's hash has been appended; the block itself commits to the hash
+// via its merkle root.
+func (tm *TransactionManager) MarkTransactionIncluded(ctx context.Context, transactionID string, blockHeight int64) error {
+	record, err := tm.app.Dao().FindFirstRecordByFilter(
+		"transactions",
+		"transaction_id = {:transactionID}",
+		map[string]interface{}{"transactionID": transactionID},
+	)
+
+	if err != nil {
+		return fmt.Errorf("transaction not found: %w", err)
+	}
+
+	record.Set("block_height", blockHeight)
 	return tm.app.Dao().SaveRecord(record)
 }
 

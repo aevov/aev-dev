@@ -63,6 +63,12 @@ type Node struct {
 	mempool *Mempool
 	reasm   *Reassembler
 
+	// ledgerMu guards ledgerTxQueue: the wallet ledger pushes confirmed
+	// transactions from handler goroutines while ProduceBlock drains the
+	// queue from the producer's.
+	ledgerMu      sync.Mutex
+	ledgerTxQueue []ledgerTxEntry
+
 	nextMsgID atomic.Uint32
 
 	ctx    context.Context
@@ -314,13 +320,49 @@ func (n *Node) SubmitTx(tx Tx) error {
 	return nil
 }
 
-// ProduceBlock drains up to 100 mempool transactions into a new block at
-// the next height, appends it locally and relays it to peers.
+// ledgerTxEntry is a wallet-ledger transaction queued for block inclusion.
+// The ledger verified and confirmed the transaction before queueing it; the
+// block commits to the transaction's hash, and mark records the height once
+// a block carrying the hash joins the chain.
+type ledgerTxEntry struct {
+	hash [32]byte
+	mark func(height int64)
+}
+
+// AddLedgerTx queues a confirmed wallet transaction's hash for inclusion in
+// the next block this node produces. mark is called with the block height
+// once a block carrying the hash is appended, on this node or a peer's; the
+// queue keeps an entry until that happens, including across a failed append.
+func (n *Node) AddLedgerTx(hash [32]byte, mark func(height int64)) {
+	n.ledgerMu.Lock()
+	n.ledgerTxQueue = append(n.ledgerTxQueue, ledgerTxEntry{hash: hash, mark: mark})
+	n.ledgerMu.Unlock()
+}
+
+// restoreLedger puts a drained queue back when a block build or append
+// failed, so a confirmed transaction is never dropped from inclusion.
+func (n *Node) restoreLedger(entries []ledgerTxEntry) {
+	n.ledgerMu.Lock()
+	n.ledgerTxQueue = append(entries, n.ledgerTxQueue...)
+	n.ledgerMu.Unlock()
+}
+
+// ProduceBlock drains up to 100 mempool transactions and the ledger queue
+// into a new block at the next height, appends it locally and relays it to
+// peers. Ledger entries are marked with the new height on success.
 func (n *Node) ProduceBlock(score float64, proofs []chain.ContributionProof) (*chain.Block, error) {
 	txs := n.mempool.Take(100)
 	hashes := make([][32]byte, 0, len(txs))
 	for _, tx := range txs {
 		hashes = append(hashes, TxHash(tx))
+	}
+
+	n.ledgerMu.Lock()
+	ledger := n.ledgerTxQueue
+	n.ledgerTxQueue = nil
+	n.ledgerMu.Unlock()
+	for _, entry := range ledger {
+		hashes = append(hashes, entry.hash)
 	}
 
 	n.chainMu.Lock()
@@ -329,14 +371,20 @@ func (n *Node) ProduceBlock(score float64, proofs []chain.ContributionProof) (*c
 		n.cfg.ProducerAddress, score, proofs)
 	if err != nil {
 		n.chainMu.Unlock()
+		n.restoreLedger(ledger)
 		return nil, fmt.Errorf("building block: %w", err)
 	}
 	if err := n.ch.Append(block); err != nil {
 		n.chainMu.Unlock()
+		n.restoreLedger(ledger)
 		return nil, fmt.Errorf("appending local block: %w", err)
 	}
 	newTip := n.ch.Tip()
 	n.chainMu.Unlock()
+
+	for _, entry := range ledger {
+		entry.mark(newTip.Height)
+	}
 
 	raw, err := json.Marshal(newTip)
 	if err != nil {
@@ -417,6 +465,32 @@ func (n *Node) appendRemoteBlock(raw json.RawMessage, from *aevip.Session) bool 
 	if err != nil {
 		n.rejected.Add(1)
 		return false
+	}
+
+	// Ledger entries whose hashes this block carries are included: mark them
+	// with the height and drop them from the queue.
+	n.ledgerMu.Lock()
+	var matched []ledgerTxEntry
+	kept := make([]ledgerTxEntry, 0, len(n.ledgerTxQueue))
+	for _, entry := range n.ledgerTxQueue {
+		found := false
+		for _, h := range block.TxHashes {
+			if h == entry.hash {
+				found = true
+				break
+			}
+		}
+		if found {
+			matched = append(matched, entry)
+		} else {
+			kept = append(kept, entry)
+		}
+	}
+	n.ledgerTxQueue = kept
+	n.ledgerMu.Unlock()
+
+	for _, entry := range matched {
+		entry.mark(block.Height)
 	}
 
 	n.relayed.Add(1)

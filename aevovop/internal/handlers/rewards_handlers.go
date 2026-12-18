@@ -1,11 +1,14 @@
 package handlers
 
 import (
+	"context"
+	"encoding/hex"
 	"log"
 	"net/http"
 	"os"
 	"strconv"
 
+	"github.com/aevov/aevovop/internal/p2p"
 	"github.com/aevov/aevovop/internal/rewards"
 	"github.com/labstack/echo/v5"
 	"github.com/pocketbase/pocketbase"
@@ -47,6 +50,31 @@ func NewRewardsHandlers(app *pocketbase.PocketBase) *RewardsHandlers {
 		transactionManager: transactionManager,
 		stakingManager:     stakingManager,
 	}
+}
+
+// SetInclusionSink wires confirmed wallet transactions into the chain
+// node's ledger inclusion queue, so each block that carries a transaction
+// hash records the block height on the ledger row. A nil node disables the
+// wiring: the ledger still confirms the transfer, it simply carries no block
+// height.
+func (h *RewardsHandlers) SetInclusionSink(node *p2p.Node) {
+	if node == nil {
+		return
+	}
+	h.transactionManager.SetInclusionSink(func(tx *rewards.Transaction) {
+		raw, err := hex.DecodeString(tx.Hash)
+		if err != nil || len(raw) != 32 {
+			log.Printf("aevovop: transaction %s carries no 32-byte hash; block inclusion skipped", tx.ID)
+			return
+		}
+		var hash [32]byte
+		copy(hash[:], raw)
+		node.AddLedgerTx(hash, func(height int64) {
+			if err := h.transactionManager.MarkTransactionIncluded(context.Background(), tx.ID, height); err != nil {
+				log.Printf("aevovop: marking transaction %s included at height %d: %v", tx.ID, height, err)
+			}
+		})
+	})
 }
 
 // CalculateReward calculates a reward for a node

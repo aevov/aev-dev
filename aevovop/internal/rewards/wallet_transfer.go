@@ -141,7 +141,14 @@ func (tm *TransactionManager) SubmitWalletTransfer(ctx context.Context, req *Wal
 		return nil, fmt.Errorf("failed to confirm transaction: %w", err)
 	}
 
-	return tm.GetTransaction(ctx, tx.ID)
+	confirmed, err := tm.GetTransaction(ctx, tx.ID)
+	if err != nil {
+		return nil, fmt.Errorf("failed to read back transaction: %w", err)
+	}
+	if tm.inclusionSink != nil {
+		tm.inclusionSink(confirmed)
+	}
+	return confirmed, nil
 }
 
 // metadataString reads a metadata field as a string. Nonce and timestamp
