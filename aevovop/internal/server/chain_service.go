@@ -107,6 +107,15 @@ func NewChainServiceFromNode(node *p2p.Node) *ChainService {
 	return &ChainService{node: node}
 }
 
+// UseChainStore attaches a block store to the node's chain before the
+// producer starts, so persisted blocks are replayed into the in-memory chain
+// first. It must be called before Start: replay and production must not
+// interleave. A store that fails to load or validate leaves the chain
+// in-memory; the caller decides whether that is fatal.
+func (s *ChainService) UseChainStore(store chain.BlockStore) error {
+	return s.node.UseChainStore(store)
+}
+
 // Start begins listening and launches the producer loop.
 func (s *ChainService) Start() error {
 	if err := s.node.Start(); err != nil {

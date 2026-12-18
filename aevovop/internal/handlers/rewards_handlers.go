@@ -77,6 +77,43 @@ func (h *RewardsHandlers) SetInclusionSink(node *p2p.Node) {
 	})
 }
 
+// RequeueUnincludedTransfers pushes every confirmed wallet transfer that
+// carries no block height onto the node's ledger inclusion queue. A restart
+// rebuilds the chain from persisted blocks but the inclusion queue is
+// in-memory, so a transfer confirmed moments before a restart would stay
+// confirmed yet never join a block. This re-queues exactly those, and each
+// mark closure records the carrying height once a block includes the
+// transaction hash, the same recording SetInclusionSink installs for live
+// transfers. A nil node leaves the ledger as-is.
+func (h *RewardsHandlers) RequeueUnincludedTransfers(node *p2p.Node) {
+	if node == nil {
+		return
+	}
+	txs, err := h.transactionManager.UnincludedConfirmedTransfers(context.Background())
+	if err != nil {
+		log.Printf("aevovop: re-queue of unincluded transfers failed: %v", err)
+		return
+	}
+	for _, tx := range txs {
+		raw, err := hex.DecodeString(tx.Hash)
+		if err != nil || len(raw) != 32 {
+			log.Printf("aevovop: transaction %s carries no 32-byte hash; re-queue skipped", tx.ID)
+			continue
+		}
+		var hash [32]byte
+		copy(hash[:], raw)
+		txID := tx.ID
+		node.AddLedgerTx(hash, func(height int64) {
+			if err := h.transactionManager.MarkTransactionIncluded(context.Background(), txID, height); err != nil {
+				log.Printf("aevovop: marking transaction %s included at height %d: %v", txID, height, err)
+			}
+		})
+	}
+	if len(txs) > 0 {
+		log.Printf("aevovop: re-queued %d confirmed transfer(s) for block inclusion after restart", len(txs))
+	}
+}
+
 // CalculateReward calculates a reward for a node
 func (h *RewardsHandlers) CalculateReward(c echo.Context) error {
 	var req rewards.RewardCalculationRequest

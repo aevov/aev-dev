@@ -24,6 +24,11 @@ func RegisterCustomRoutes(app *pocketbase.PocketBase, e *core.ServeEvent, chainN
 	// node leaves the wallet API ledger-only.
 	rewardsHandlers.SetInclusionSink(chainNode)
 
+	// A restart replays persisted blocks but the inclusion queue is
+	// in-memory, so any confirmed transfer without a block height is
+	// re-queued here to join a block after the restart.
+	rewardsHandlers.RequeueUnincludedTransfers(chainNode)
+
 	// API group for custom AevovOP endpoints. The token gate is off while
 	// AEVQOIN_API_TOKEN is unset; when set it guards the spend-capable
 	// wallet, rewards and staking writes (see auth_middleware.go).

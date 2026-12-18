@@ -4,6 +4,7 @@ import (
 	"log"
 	"os"
 
+	"github.com/aevov/aevovop/internal/chainstore"
 	"github.com/aevov/aevovop/internal/p2p"
 	"github.com/aevov/aevovop/internal/server"
 	_ "github.com/aevov/aevovop/migrations"
@@ -56,6 +57,18 @@ func main() {
 	// Start the local node and register the block-explorer read API.
 	if chainService != nil {
 		app.OnBeforeServe().Add(func(e *core.ServeEvent) error {
+			// Persist the chain to the SQLite database on the deployment
+			// volume so block history survives a restart or redeploy. The
+			// store replays persisted blocks into the in-memory chain and
+			// writes every new block ahead of the memory update. Migrations
+			// have already run by this hook (apis.Serve applies them before
+			// OnBeforeServe), so the chain_blocks collection exists. A store
+			// that fails to load or write leaves the chain in-memory; the
+			// node still runs.
+			store := chainstore.NewPocketBaseStore(app)
+			if err := chainService.UseChainStore(store); err != nil {
+				log.Printf("aevqoin chain persistence unavailable: %v (chain stays in-memory)", err)
+			}
 			if err := chainService.Start(); err != nil {
 				log.Printf("aevqoin node did not start: %v (explorer reads genesis)", err)
 			}

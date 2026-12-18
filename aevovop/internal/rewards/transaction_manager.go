@@ -468,3 +468,41 @@ func (tm *TransactionManager) GetPendingTransactions(ctx context.Context, limit 
 
 	return transactions, nil
 }
+
+// UnincludedConfirmedTransfers returns confirmed wallet transfers that carry
+// no block height. A restart loses the in-memory ledger inclusion queue, so
+// a transfer confirmed just before a restart would otherwise stay confirmed
+// but never included; startup re-queues exactly these. The block height is
+// read in Go rather than filtered in the query: storeTransaction writes
+// block_height as 0 for a fresh transfer and MarkTransactionIncluded later
+// overwrites it with the carrying block's height, and a height of 0 is never
+// a real inclusion (genesis is height 0 and carries no transactions), so
+// BlockHeight == 0 is the unincluded predicate whether the column holds 0 or
+// null.
+func (tm *TransactionManager) UnincludedConfirmedTransfers(ctx context.Context) ([]*Transaction, error) {
+	records, err := tm.app.Dao().FindRecordsByFilter(
+		"transactions",
+		"status = {:status} && type = {:type}",
+		"created",
+		0,
+		0,
+		map[string]interface{}{
+			"status": string(TransactionStatusConfirmed),
+			"type":   string(TransactionTypeTransfer),
+		},
+	)
+
+	if err != nil {
+		return nil, fmt.Errorf("failed to retrieve confirmed transfers: %w", err)
+	}
+
+	var unincluded []*Transaction
+	for _, record := range records {
+		tx := tm.recordToTransaction(record)
+		if tx.BlockHeight == 0 {
+			unincluded = append(unincluded, tx)
+		}
+	}
+
+	return unincluded, nil
+}

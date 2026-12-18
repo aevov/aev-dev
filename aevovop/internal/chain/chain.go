@@ -7,13 +7,16 @@ import (
 )
 
 // Chain holds the selected canonical chain: the genesis block plus every
-// appended block, ordered by height. It is in-memory; persistence and P2P
-// arrive with units 5 and 7 of the build plan.
+// appended block, ordered by height. It is in-memory unless a BlockStore is
+// attached through UseStore, which rebuilds the chain from persisted rows
+// and writes every appended block ahead of the memory update. P2P arrives
+// with unit 7 of the build plan.
 type Chain struct {
 	config      ChainConfig
 	genesisTime time.Time
 	tip         *Block
 	byHeight    map[int64]*Block
+	store       BlockStore
 }
 
 // NewChain builds a chain whose genesis block sits at height 0 with the
@@ -55,11 +58,13 @@ func (c *Chain) Get(height int64) (*Block, bool) {
 	return b, ok
 }
 
-// Append adds a block to the canonical chain. It recomputes the merkle root
-// and the block hash from the header fields and refuses a block whose stated
-// values disagree, refuses a parent that is not the current tip, refuses a
-// height that is not tip+1, refuses a timestamp older than the tip's, and
-// refuses any block vote that does not verify.
+// Append adds a block to the canonical chain. It refuses a block whose
+// parent is not the current tip, whose height is not tip+1, or whose
+// timestamp is older than the tip's, and it runs the block's own validation
+// (header fields, recomputed digests, block votes; see validateHeader). When
+// a store is attached the block is persisted first: a failed store write
+// refuses the block and leaves the memory chain untouched, so a persisted
+// row never describes a block the chain did not accept.
 func (c *Chain) Append(b *Block) error {
 	if b.Height != c.tip.Height+1 {
 		return fmt.Errorf("block height %d does not follow tip %d", b.Height, c.tip.Height)
@@ -70,20 +75,13 @@ func (c *Chain) Append(b *Block) error {
 	if b.Timestamp.Before(c.tip.Timestamp) {
 		return fmt.Errorf("block timestamp %s is before tip timestamp %s", b.Timestamp, c.tip.Timestamp)
 	}
-	if err := ValidateProducerAddress(b.ProducerAddress); err != nil {
+	if err := validateHeader(b); err != nil {
 		return err
 	}
-	if got := MerkleRoot(b.TxHashes); got != b.MerkleRoot {
-		return fmt.Errorf("stated merkle root does not match the recomputed root")
-	}
-	if got := blockDigest(b); got != b.Hash {
-		return fmt.Errorf("stated block hash does not match the recomputed hash")
-	}
-	if got := OduCoordinate(b.Hash); got != b.OduCoordinate {
-		return fmt.Errorf("stated Odu coordinate %d does not match the hash-derived %d", b.OduCoordinate, got)
-	}
-	if err := b.VerifyAllVotes(); err != nil {
-		return err
+	if c.store != nil {
+		if err := c.store.Append(b); err != nil {
+			return fmt.Errorf("persisting block at height %d: %w", b.Height, err)
+		}
 	}
 	c.tip = b
 	c.byHeight[b.Height] = b

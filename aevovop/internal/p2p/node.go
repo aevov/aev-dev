@@ -339,6 +339,15 @@ func (n *Node) AddLedgerTx(hash [32]byte, mark func(height int64)) {
 	n.ledgerMu.Unlock()
 }
 
+// PendingLedgerTxs reports how many confirmed transactions are queued for
+// block inclusion. It is the only read of the queue from outside the node,
+// so a restart's re-enqueue can be measured without draining it.
+func (n *Node) PendingLedgerTxs() int {
+	n.ledgerMu.Lock()
+	defer n.ledgerMu.Unlock()
+	return len(n.ledgerTxQueue)
+}
+
 // restoreLedger puts a drained queue back when a block build or append
 // failed, so a confirmed transaction is never dropped from inclusion.
 func (n *Node) restoreLedger(entries []ledgerTxEntry) {
@@ -575,6 +584,16 @@ func (n *Node) sendMessage(sess *aevip.Session, msg Message) error {
 		}
 	}
 	return nil
+}
+
+// UseChainStore attaches a persistence store to the local chain under the
+// chain lock, so the replay and the genesis persist happen with no concurrent
+// writer. Callers invoke it before Start: rebuilding from persisted rows and
+// producing new blocks must not interleave.
+func (n *Node) UseChainStore(s chain.BlockStore) error {
+	n.chainMu.Lock()
+	defer n.chainMu.Unlock()
+	return n.ch.UseStore(s)
 }
 
 // Chain returns the node's local chain. Callers must hold no assumption of
