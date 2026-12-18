@@ -523,3 +523,220 @@ phase and is unchanged by it.
 Remove the store wiring in `main.go` (the `chainstore.NewPocketBaseStore`
 lines). The collection is additive: rows stay in the database unused and the
 node runs ledger-only with an in-memory chain, the state before this phase.
+
+## 14. Phase 6 — validator runtime (2026-12-18, owner-approved)
+
+The owner approved the Phase 6 plan ("proceed to phase 6", then "implement
+it"). Blocks now carry signed validator approvals. Commit `a0aa804`
+("Add the AevQoin validator runtime: keys, registry, votes"), pushed to
+https://github.com/aevov/aev-dev main as
+`a0aa804d544ac0879a080b6d14d1660072535832`, read back with `git ls-remote`.
+
+### What the code adds
+
+`migrations/1700000009_validator_keys.go` creates the `validator_keys`
+collection. `internal/validatorstore` holds one BIP-340 keypair per validator
+as a 0600 JSON file under `AEVQOIN_VALIDATOR_KEYSTORE_DIR` (default
+`pb_data/validators`, resolved against the process working directory), with
+the validator id derived as `val_` plus the first 32 hex characters of the
+sha256 of the public key. The secret stays in the file: `Register` returns
+public material only, and the handler test reads the response body and fails if
+it carries the secret value or the word "secret".
+
+`internal/validators` builds the validator set by reading `validator_keys`
+intersected with the active stakes (`wallet_address = {:addr} && unstaked_at =
+'' && slashed = false`) and the `neurosymbolic_nodes` row that supplies
+reputation and online status. Eligibility applies registered, online,
+reputation at or above 30, and stake at or above the minimum, in that order,
+and names the first part that fails. Quorum is `(2n)/3 + 1`, so three
+validators need three approvals.
+
+`chain.AddVotes(hash, votes)` verifies every vote with `VerifyVote` and refuses
+a validator id the registry does not hold. The block digest excludes votes, so
+attaching them does not change the block hash, and the call replaces the
+height entry with a copy so a held pointer stays immutable. `BlockStore` gains
+`UpdateVotes(height, votes)`, which `PocketBaseStore` writes ahead of the
+memory update, so approvals are in the database before the block that carries
+them is readable.
+
+On the wire, `MsgVote` carries one vote over a named block hash. The producing
+node casts one approve vote per key it holds that the registry admits. A vote
+that arrives before its block is held behind a bounded wait and attached when
+the block appends. A block whose producer sits outside the selected set is
+refused before it touches the chain and carries a reject vote; that is the only
+path that produces `VoteReject`. With an empty registry every one of these
+paths is inert, which is why the pre-phase suite passes untouched.
+
+The block detail carries `votes`, `approval_count`, `quorum` and
+`quorum_reached`, and `GET /api/aevovop/chain/validators` lists the registered
+set with reputation, stake, online state and the eligibility reason. Finality
+stays depth-based at tip minus 6; approvals are reported, not substituted for
+it.
+
+### Deviations from the plan
+
+Keystore files instead of a database column. The plan put the voting key in the
+`validator_keys` collection. The implementation writes the key to a 0600 file
+under the data directory and keeps only the public key and the derived id in
+the database. The reason is that the custodial wallet already uses file
+custody, and a column would place three voting secrets in the database the REST
+surface reads. The keystore directory sits on the `aevqoin_data` volume, so the
+keys survive a restart, and `fly.aevqoin.toml` now sets
+`AEVQOIN_VALIDATOR_KEYSTORE_DIR = '/app/pb_data/validators'` so the path does
+not depend on the process working directory.
+
+`validator_keys` is the authoritative set. The plan read the network registry
+for the validator set. `network.Registry.generateNodeID` derives a node id from
+the clock, so a node id written there is not reproducible from a key. The
+registry reads `validator_keys` for identity and reads `neurosymbolic_nodes`
+only for reputation and status; `Register` writes both rows.
+
+A registration endpoint was added. The plan did not name one.
+`POST /api/aevovop/validators/register` generates the key on the node and
+writes the three rows. It sits behind the token gate, and `gatedPrefixes`
+carries `/api/aevovop/validators`. A nil keystore store disables the route
+rather than letting it pick a directory of its own.
+
+Two gossip delivery fixes were needed to reach three approvals. The wire block
+originally left the producer's own vote off it, because the vote attaches after
+the block was read, so `ProduceBlock` re-reads the chain entry after
+`castVote`. And a vote that arrived before its block was refused and dropped,
+so a bounded hold keeps it and `flushPendingVotes` attaches it when the block
+appends.
+
+The race fix routes reads through locked readers. `Node.Chain()` returns the
+raw `*chain.Chain` with no lock, and reading `byHeight` from a test goroutine
+while `AddVotes` wrote it under `chainMu` is a data race that `-race`
+reported. Every test read now goes through `Node.BlockAtHeight`, `TipBlock`,
+`TipAndFinalized` or `TipHeight`.
+
+### Tests
+
+Twenty-three tests over six files, all green with
+`GOTOOLCHAIN=local GOPROXY=off`. `internal/validators/registry_test.go`
+(6): eligibility requires every condition, a validator without a network node
+is refused, Select and Quorum, AuthorizeVote refuses a foreign and an
+ineligible vote, ProducerAllowed is open with no validators, Create refuses a
+duplicate identity. `internal/chain/votes_test.go` (7): refuses an
+unauthenticated vote, refuses a missing height, keeps one vote per validator,
+persists and survives replay, replay rejects a tampered vote row, refuses when
+the store fails, replaces the tip pointer. `internal/chainstore/votes_test.go`
+(4): UpdateVotes round trip, refuses a missing height, refuses a hash mismatch,
+and a chain whose AddVotes survives a PocketBase replay.
+`internal/p2p/voting_test.go` (3): three nodes reach three verified approvals
+at heights 1..7 on all three with finality still depth-based, gossip refuses a
+foreign vote and a vote for an unknown block, and a producer outside the
+eligible set is refused. `internal/handlers/validator_handlers_test.go` (2) and
+`internal/server/validator_routes_test.go` (1) cover registration and the gate.
+`internal/p2p` is clean under `-race`.
+
+Five mutations were run, each with the digest of the file recorded before and
+after and the restore verified by `sha256sum -c` and `diff -q`: the gate prefix
+(one row fails, reading 201 where 401 is required), the eligibility filter (one
+row fails, `eligible_count` reading 4), the `VerifyVote` gate in `AddVotes`,
+`VerifyAllVotes` in `validateHeader`, and the `UpdateVotes` row rewrite in
+`PocketBaseStore`.
+
+### Live deploy and verification
+
+Deployed 2026-12-18 in the window between the 15:45:07Z board read and the
+15:50:13Z first registration, with `fly deploy -c fly.aevqoin.toml
+--remote-only`: image `deployment-01MA4X8BGJGP3WDSEEGG03VSR0`, machine
+`784e2930f11668` reached started state and smoke checks passed. The reads ran
+inside the machine with busybox wget, because the image carries neither curl nor
+jq. The API token was read from the machine environment inside the script, so no
+command line in any transcript carries its value, and the three scripts were
+removed from `/app` after the run.
+
+Reads, in order:
+
+- `POST /validators/register` with no token: `401 Unauthorized`.
+- Three registrations, each returning a `validator_id`, a `public_key`, a
+  `wallet_address` and `eligible` false with the reason "active stake 0 base
+  units is below the minimum 100000000", which is the state before the stake.
+- Each wallet funded 200000000 base units and staked 100000000 with
+  `lock_days` 30. The stake rows returned ids `stake_d718c4cdd02d39fc`,
+  `stake_bc64b3f1ca17687c` and `stake_c4166384a3417b00`, each with
+  `locked_until` 2027-01-17.
+- `GET /chain/validators`: `validator_count` 3, `eligible_count` 3, `quorum` 3,
+  `selected` the three ids, `min_stake` 100000000 with `min_stake_aev`
+  "100.000000", `min_reputation` 30, `finality_depth` 6, and neither `note`
+  nor `quorum_error` present.
+- `/app/pb_data/validators` holds three 271-byte files at mode 0600.
+- Block 918, hash
+  `a384423d6f974d496df70aa7b86fb9590042419d15c3d7ad3bd75d8acc1909fc`,
+  timestamp 2026-12-18T15:50:19Z, carries three approve votes each `verified`
+  true, with `approval_count` 3, `quorum` 3 and `quorum_reached` true.
+
+Machine restart at 15:50:42Z. After it the tip read 928 with finalized 922;
+block 918 returned the same hash, the same 15:50:19Z timestamp and the same
+pre-restart producer address `AEVbbc9c7fc17a02f4343ee06012e21ffe2dcb1cca9`
+with the same three verified votes; the validator set and the three keystore
+files were unchanged; the Phase 5 test wallet
+`AEV4e8b5fe6cc180446d98fbba2c393f1e6643e0172` still read 10,000,000 base units
+with `last_updated` unchanged at 2026-12-18T14:16:38.709Z; and block 928,
+produced after the restart, carried three verified approvals. A chain rebuilt
+from genesis could not reproduce a block 918 timestamped before the restart, so
+the read shows replay rather than re-production.
+
+Money check: the pattern `price|usd|dollar|worth|exchange|value per|rate per`
+and a bracketed dollar sign fired on 3 of 3 control lines, and matched 0 of the
+wallet page, the tip, the validator set, block 918 and the balance read. The
+explorer page matched 2 lines, both statements that no price per AQ is shown:
+line 48 "Issuance is a count of AQ base units against the fixed cap. No price
+per AQ is shown." and line 175 "Counts of units, never a price." The dollar
+sign was written as `[$]` because an earlier read of the same check used `\$`
+inside nested quotes, which reached grep as an end-of-line anchor and matched
+every line of both pages.
+
+The producer address after the restart is
+`AEVded5f9dc5b4507ed495be1c8756837895facb7bb`, a different generated address,
+which is the bound section 13 already records. It is not one of the three
+validator addresses. The producer-admission refusal in `appendRemoteBlock`
+applies to blocks received from peers, and this node has no peers, so its own
+blocks are appended and voted on regardless.
+
+### Door state during this work
+
+`archive1.web5-q.com` answered 520 at 15:44Z and again at 15:52:32Z on the
+root, on `/aevqoin.q/api/health` and on `/aevqoin.q/api/aevovop/chain/tip`,
+each after about 15 s. The 520 body is QUIC.cloud's "The QUIC.cloud server
+NA-US-IAD-32 was not able to connect to the site's origin server." Another
+lane's board row already records the same host answering 520 with cr8-node3
+reading `services: null` and `AppURL: ""`. This lane did not touch the door.
+Every read above ran inside the machine over loopback, and the node's own
+production is not in question: the tip read 937 at 15:52:18Z. Through-door
+verification of `/aevqoin.q/` stays blocked until the door-side condition is
+resolved by its owner.
+
+### Known bounds
+
+One machine holds three validator keys, so the live run is one process casting
+three votes and is not three independent machines. Genuine cross-node voting is
+graded by the three-node test in `internal/p2p/voting_test.go`.
+
+Finality stays depth-based. Approvals appear on the block detail and on the
+validator surface; they do not advance finality and are not a substitute for
+it.
+
+The producer address is generated per start and is not a registered validator's
+address, so a multi-node set would refuse this node's blocks at the
+producer-admission check. Setting `AEVQOIN_PRODUCER_ADDRESS` to a registered
+validator's address is the step a federation needs, and the address cannot be
+pinned in `fly.aevqoin.toml` before registration because registration generates
+it.
+
+Replay loads every stored block at startup. At height 937 that is well inside
+the 1 GB volume; the on-demand read is a later step.
+
+Not in this phase: the reward-runtime schema defect, multi-machine federation,
+on-demand `Get` and pruning, vote-driven finality, and a stake-weighted
+reputation curve.
+
+### Rollback
+
+The `validator_keys` collection is additive: rows stay in the database unused.
+Removing the `UseVoting` wiring in `main.go` and the `validatorstore` wiring
+returns the node to producing blocks with no votes, and an empty registry
+leaves every vote path inert. The keystore files can be deleted and the node
+runs without them; a validator whose file is gone simply casts no vote.

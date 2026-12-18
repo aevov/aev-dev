@@ -33,6 +33,11 @@ primary_region = 'iad'
 
 [env]
   TZ = 'UTC'
+  # Validator voting keys are 0600 keystore files. The code default is the
+  # relative path pb_data/validators, which resolves against the process
+  # working directory; the absolute volume path here keeps the keys on
+  # aevqoin_data if the working directory or the --dir flag ever changes.
+  AEVQOIN_VALIDATOR_KEYSTORE_DIR = '/app/pb_data/validators'
 
 [[services]]
   protocol      = 'tcp'
