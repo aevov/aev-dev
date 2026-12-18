@@ -2,11 +2,13 @@ package main
 
 import (
 	"log"
+	"os"
 
 	"github.com/aevov/aevovop/internal/server"
 	_ "github.com/aevov/aevovop/migrations"
 	"github.com/labstack/echo/v5"
 	"github.com/pocketbase/pocketbase"
+	"github.com/pocketbase/pocketbase/apis"
 	"github.com/pocketbase/pocketbase/core"
 	"github.com/pocketbase/pocketbase/plugins/migratecmd"
 )
@@ -33,6 +35,20 @@ func main() {
 			})
 		})
 
+		return nil
+	})
+
+	// Serve the web wallet and block explorer from pb_public at the site root.
+	// PocketBase v0.22 only mounts the admin UI and the /api group, so a root
+	// "/*" handler is registered here; the /api and /_ routes are more specific
+	// and still win. indexFallback forwards a missing file to index.html. When
+	// pb_public is absent the node degrades to API-only rather than failing.
+	app.OnBeforeServe().Add(func(e *core.ServeEvent) error {
+		if _, err := os.Stat("pb_public"); err != nil {
+			log.Printf("aevqoin: pb_public not found (%v); web UI disabled", err)
+			return nil
+		}
+		e.Router.GET("/*", apis.StaticDirectoryHandler(os.DirFS("pb_public"), true))
 		return nil
 	})
 

@@ -1,0 +1,198 @@
+/* AevQoin web wallet and block explorer — shared theme.
+   Dark surface, three accent hues (teal, amber, violet) so no single hue
+   carries the page. Balances and emission are counts of units, never a price. */
+
+:root {
+  --bg: #0d1117;
+  --bg-soft: #161b22;
+  --bg-card: #1c2330;
+  --line: #2d3646;
+  --text: #e6edf3;
+  --text-dim: #9aa7b8;
+  --teal: #2dd4bf;
+  --amber: #f5b544;
+  --violet: #a78bfa;
+  --rose: #fb7185;
+  --ok: #3fb950;
+  --warn: #d29922;
+  --err: #f85149;
+  --mono: "SFMono-Regular", "JetBrains Mono", "Fira Code", Consolas, monospace;
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  line-height: 1.5;
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+}
+
+a { color: var(--teal); text-decoration: none; }
+a:hover { text-decoration: underline; }
+
+header.top {
+  border-bottom: 1px solid var(--line);
+  background: linear-gradient(90deg, var(--bg-soft), var(--bg));
+  padding: 0.9rem 1.4rem;
+  display: flex;
+  align-items: center;
+  gap: 1.2rem;
+  flex-wrap: wrap;
+}
+header.top .brand {
+  font-weight: 700;
+  font-size: 1.15rem;
+  letter-spacing: 0.02em;
+  background: linear-gradient(90deg, var(--teal), var(--violet), var(--amber));
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+header.top nav { display: flex; gap: 1rem; margin-left: auto; }
+header.top nav a {
+  padding: 0.3rem 0.7rem;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  color: var(--text-dim);
+}
+header.top nav a.active,
+header.top nav a:hover {
+  color: var(--text);
+  border-color: var(--line);
+  background: var(--bg-card);
+  text-decoration: none;
+}
+header.top .net {
+  font-family: var(--mono);
+  font-size: 0.8rem;
+  color: var(--text-dim);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 0.2rem 0.7rem;
+}
+
+main { flex: 1; padding: 1.4rem; max-width: 1100px; width: 100%; margin: 0 auto; }
+
+.card {
+  background: var(--bg-card);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 1.1rem 1.2rem;
+  margin-bottom: 1.1rem;
+}
+.card h2 {
+  margin: 0 0 0.8rem;
+  font-size: 1.02rem;
+  letter-spacing: 0.01em;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+.card h2 .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+.dot.teal { background: var(--teal); }
+.dot.amber { background: var(--amber); }
+.dot.violet { background: var(--violet); }
+
+.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 0.9rem; }
+.stat {
+  background: var(--bg-soft);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 0.8rem 0.9rem;
+}
+.stat .label { font-size: 0.74rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--text-dim); }
+.stat .value { font-family: var(--mono); font-size: 1.25rem; margin-top: 0.25rem; word-break: break-all; }
+.stat .value.teal { color: var(--teal); }
+.stat .value.amber { color: var(--amber); }
+.stat .value.violet { color: var(--violet); }
+
+label { display: block; font-size: 0.82rem; color: var(--text-dim); margin-bottom: 0.3rem; }
+input, textarea, select {
+  width: 100%;
+  background: var(--bg-soft);
+  color: var(--text);
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  padding: 0.55rem 0.7rem;
+  font-family: var(--mono);
+  font-size: 0.9rem;
+}
+input:focus, textarea:focus { outline: 1px solid var(--teal); border-color: var(--teal); }
+textarea { resize: vertical; min-height: 84px; }
+
+button {
+  background: var(--teal);
+  color: #06231f;
+  border: none;
+  border-radius: 7px;
+  padding: 0.55rem 1rem;
+  font-weight: 600;
+  font-size: 0.9rem;
+  cursor: pointer;
+}
+button:hover { filter: brightness(1.08); }
+button.amber { background: var(--amber); color: #2a1d05; }
+button.violet { background: var(--violet); color: #1a1030; }
+button.ghost { background: transparent; color: var(--text); border: 1px solid var(--line); }
+button.ghost:hover { border-color: var(--teal); color: var(--teal); }
+button:disabled { opacity: 0.5; cursor: not-allowed; }
+.row { display: flex; gap: 0.6rem; flex-wrap: wrap; align-items: flex-end; }
+.row > * { flex: 1; min-width: 140px; }
+.row > button { flex: 0 0 auto; min-width: 0; }
+
+.mono { font-family: var(--mono); }
+.addr { font-family: var(--mono); font-size: 0.86rem; word-break: break-all; color: var(--teal); }
+.dim { color: var(--text-dim); }
+.small { font-size: 0.8rem; }
+
+table { width: 100%; border-collapse: collapse; font-size: 0.86rem; }
+th, td { text-align: left; padding: 0.5rem 0.6rem; border-bottom: 1px solid var(--line); }
+th { color: var(--text-dim); font-weight: 600; text-transform: uppercase; font-size: 0.72rem; letter-spacing: 0.05em; }
+td.num { font-family: var(--mono); }
+tr:hover td { background: var(--bg-soft); }
+
+.badge {
+  display: inline-block;
+  font-size: 0.72rem;
+  padding: 0.12rem 0.5rem;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  font-family: var(--mono);
+}
+.badge.ok { color: var(--ok); border-color: var(--ok); }
+.badge.pend { color: var(--warn); border-color: var(--warn); }
+.badge.err { color: var(--err); border-color: var(--err); }
+
+.notice {
+  border-radius: 8px;
+  padding: 0.7rem 0.9rem;
+  font-size: 0.86rem;
+  margin-bottom: 1rem;
+  border: 1px solid var(--line);
+}
+.notice.info { background: rgba(45, 212, 191, 0.08); border-color: rgba(45, 212, 191, 0.4); color: var(--teal); }
+.notice.warn { background: rgba(245, 181, 68, 0.08); border-color: rgba(245, 181, 68, 0.4); color: var(--amber); }
+.notice.err { background: rgba(248, 81, 73, 0.08); border-color: rgba(248, 81, 73, 0.4); color: var(--err); }
+
+.progress { height: 10px; background: var(--bg-soft); border: 1px solid var(--line); border-radius: 999px; overflow: hidden; margin-top: 0.5rem; }
+.progress > span { display: block; height: 100%; background: linear-gradient(90deg, var(--teal), var(--violet), var(--amber)); }
+
+footer.bottom {
+  border-top: 1px solid var(--line);
+  padding: 0.9rem 1.4rem;
+  font-size: 0.78rem;
+  color: var(--text-dim);
+  display: flex;
+  gap: 1rem;
+  flex-wrap: wrap;
+  align-items: center;
+}
+footer.bottom .hue-a { color: var(--teal); }
+footer.bottom .hue-b { color: var(--amber); }
+footer.bottom .hue-c { color: var(--violet); }
+footer.bottom .sep { opacity: 0.4; }

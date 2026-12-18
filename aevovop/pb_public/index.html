@@ -1,0 +1,260 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AevQoin Wallet</title>
+<link rel="stylesheet" href="/assets/style.css">
+</head>
+<body>
+<header class="top">
+  <span class="brand">AevQoin</span>
+  <nav>
+    <a href="/" class="active">Wallet</a>
+    <a href="/explorer.html">Explorer</a>
+  </nav>
+  <span class="net" id="net">local node</span>
+</header>
+
+<main>
+  <div class="notice info" id="intro" style="display:none"></div>
+
+  <!-- No wallet yet -->
+  <section class="card" id="card-empty" style="display:none">
+    <h2><span class="dot teal"></span> No wallet on this node</h2>
+    <p class="dim small">This local node holds one wallet key (server-side custody). Generate a fresh wallet, or restore one from a backup. The node signs sends itself; the browser never holds a secret key except through the explicit backup download.</p>
+    <div class="row" style="margin-top:0.8rem">
+      <div>
+        <label for="restore-b64">Restore from backup (base64)</label>
+        <textarea id="restore-b64" placeholder="paste a backup_b64 string"></textarea>
+      </div>
+      <button class="ghost" id="btn-restore">Restore wallet</button>
+      <button id="btn-generate">Generate wallet</button>
+    </div>
+  </section>
+
+  <!-- Wallet present -->
+  <section id="card-wallet" style="display:none">
+    <div class="card">
+      <h2><span class="dot violet"></span> Receive</h2>
+      <label>Your address</label>
+      <div class="addr" id="addr">—</div>
+      <div class="row" style="margin-top:0.7rem">
+        <button class="ghost" id="btn-copy">Copy address</button>
+        <button class="ghost" id="btn-backup">Download backup</button>
+      </div>
+      <p class="dim small" style="margin-top:0.6rem">The backup download contains the secret key. Store it offline; anyone holding it controls the wallet.</p>
+    </div>
+
+    <div class="card">
+      <h2><span class="dot teal"></span> Balance</h2>
+      <div class="grid">
+        <div class="stat"><div class="label">Available (AQ)</div><div class="value teal" id="bal-available">—</div></div>
+        <div class="stat"><div class="label">Total (AQ)</div><div class="value" id="bal-total">—</div></div>
+        <div class="stat"><div class="label">Locked (AQ)</div><div class="value amber" id="bal-locked">—</div></div>
+        <div class="stat"><div class="label">Staked (AQ)</div><div class="value violet" id="bal-staked">—</div></div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2><span class="dot amber"></span> Send</h2>
+      <div class="row">
+        <div>
+          <label for="send-to">Recipient address</label>
+          <input id="send-to" placeholder="AEV…">
+        </div>
+        <div>
+          <label for="send-amount">Amount (AQ)</label>
+          <input id="send-amount" type="text" inputmode="decimal" placeholder="1.5">
+        </div>
+        <button id="btn-send">Send</button>
+      </div>
+      <p class="dim small" style="margin-top:0.6rem">The node signs this transfer with the custodial key and submits it through the verified wallet path. A fee is charged in base units.</p>
+    </div>
+
+    <div class="card">
+      <h2><span class="dot violet"></span> Local test funding</h2>
+      <div class="row">
+        <div>
+          <label for="fund-amount">Amount (AQ)</label>
+          <input id="fund-amount" type="text" inputmode="decimal" placeholder="10">
+        </div>
+        <button class="amber" id="btn-fund">Credit balance</button>
+      </div>
+      <p class="dim small" style="margin-top:0.6rem">This mints base units outside the emission schedule for local testing only. A real deployment uses a faucet or emission-backed funding; the explorer's emission view tracks the real 21,000,000 AQ cap.</p>
+    </div>
+
+    <div class="card">
+      <h2><span class="dot teal"></span> History</h2>
+      <div id="hist-wrap"><table><thead><tr><th>Time</th><th>Type</th><th>From</th><th>To</th><th class="num">Amount (AQ)</th><th class="num">Fee</th><th>Status</th></tr></thead><tbody id="hist-body"><tr><td colspan="7" class="dim">Loading…</td></tr></tbody></table></div>
+    </div>
+  </section>
+</main>
+
+<footer class="bottom">
+  <span class="hue-a">AevQoin wallet</span><span class="sep">·</span>
+  <span class="hue-b">balances are counts of AQ at 6 decimals</span><span class="sep">·</span>
+  <span class="hue-c">local prototype node</span>
+</footer>
+
+<script src="/assets/app.js"></script>
+<script>
+let currentAddress = null;
+
+function aevToBase(str) {
+  const s = String(str || "").trim();
+  if (!s) return 0;
+  const neg = s.startsWith("-");
+  const t = neg ? s.slice(1) : s;
+  const parts = t.split(".");
+  const whole = parts[0] === "" ? 0 : parseInt(parts[0], 10);
+  let frac = parts[1] || "";
+  frac = (frac + "000000").slice(0, 6);
+  const base = (isNaN(whole) ? 0 : whole) * 1000000 + (frac === "" ? 0 : parseInt(frac, 10));
+  return neg ? -base : base;
+}
+
+function renderWallet(addr) {
+  currentAddress = addr;
+  el("card-empty").style.display = "none";
+  el("card-wallet").style.display = "block";
+  el("addr").textContent = addr;
+  loadBalance();
+  loadHistory();
+}
+
+async function loadBalance() {
+  if (!currentAddress) return;
+  try {
+    const b = await getJSON("/wallets/" + encodeURIComponent(currentAddress) + "/balance");
+    el("bal-available").textContent = fmtAEV(b.available_balance);
+    el("bal-total").textContent = fmtAEV(b.balance);
+    el("bal-locked").textContent = fmtAEV(b.locked_balance);
+    el("bal-staked").textContent = fmtAEV(b.staked_balance);
+  } catch (e) {
+    showNotice("intro", "err", "Balance read failed: " + e.message);
+  }
+}
+
+async function loadHistory() {
+  if (!currentAddress) return;
+  const body = el("hist-body");
+  try {
+    const rows = await getJSON("/wallets/" + encodeURIComponent(currentAddress) + "/transactions?limit=25");
+    const list = Array.isArray(rows) ? rows : (rows && rows.transactions) || [];
+    if (!list.length) {
+      body.innerHTML = '<tr><td colspan="7" class="dim">No transactions yet.</td></tr>';
+      return;
+    }
+    body.innerHTML = list.map(t => {
+      const time = t.created_at ? new Date(t.created_at).toISOString().replace("T", " ").slice(0, 19) + "Z" : "—";
+      const cls = t.status === "confirmed" ? "ok" : (t.status === "failed" ? "err" : "pend");
+      return "<tr>" +
+        "<td class='num small'>" + esc(time) + "</td>" +
+        "<td>" + esc(t.type || "—") + "</td>" +
+        "<td class='mono small'>" + fmtHash(t.from, 6, 4) + "</td>" +
+        "<td class='mono small'>" + fmtHash(t.to, 6, 4) + "</td>" +
+        "<td class='num'>" + fmtAEV(t.amount) + "</td>" +
+        "<td class='num dim'>" + fmtAEV(t.fee) + "</td>" +
+        "<td><span class='badge " + cls + "'>" + esc(t.status || "—") + "</span></td>" +
+        "</tr>";
+    }).join("");
+  } catch (e) {
+    body.innerHTML = '<tr><td colspan="7" class="dim">History read failed: ' + esc(e.message) + "</td></tr>";
+  }
+}
+
+async function generate() {
+  showNotice("intro", "info", "Generating a wallet…");
+  try {
+    const w = await postJSON("/wallets/custodial/generate", {});
+    renderWallet(w.address);
+    showNotice("intro", "info", "Wallet generated. Download the backup and store it offline.");
+  } catch (e) {
+    showNotice("intro", "err", "Generate failed: " + e.message);
+  }
+}
+
+async function restore() {
+  const b64 = el("restore-b64").value.trim();
+  if (!b64) { showNotice("intro", "warn", "Paste a backup first."); return; }
+  try {
+    const w = await postJSON("/wallets/custodial/restore", { backup_b64: b64 });
+    el("restore-b64").value = "";
+    renderWallet(w.address);
+    showNotice("intro", "info", "Wallet restored.");
+  } catch (e) {
+    showNotice("intro", "err", "Restore failed: " + e.message);
+  }
+}
+
+async function backup() {
+  try {
+    const b = await getJSON("/wallets/custodial/backup");
+    const text = atob(b.backup_b64);
+    downloadText("aevqoin-custodial-" + b.address + ".json", text, "application/json");
+    showNotice("intro", "warn", "Backup downloaded. It holds the secret key — store it offline.");
+  } catch (e) {
+    showNotice("intro", "err", "Backup failed: " + e.message);
+  }
+}
+
+async function fund() {
+  const base = aevToBase(el("fund-amount").value);
+  if (base <= 0) { showNotice("intro", "warn", "Enter a positive amount."); return; }
+  try {
+    await postJSON("/wallets/dev/fund", { address: currentAddress, amount_base: base });
+    el("fund-amount").value = "";
+    showNotice("intro", "info", "Credited " + fmtAEV(base) + " AQ (local test funding).");
+    loadBalance();
+  } catch (e) {
+    showNotice("intro", "err", "Fund failed: " + e.message);
+  }
+}
+
+async function send() {
+  const to = el("send-to").value.trim();
+  const base = aevToBase(el("send-amount").value);
+  if (!to) { showNotice("intro", "warn", "Enter a recipient address."); return; }
+  if (base <= 0) { showNotice("intro", "warn", "Enter a positive amount."); return; }
+  try {
+    const tx = await postJSON("/wallets/send", { to: to, amount_base: base });
+    el("send-to").value = "";
+    el("send-amount").value = "";
+    showNotice("intro", "info", "Sent " + fmtAEV(tx.amount) + " AQ (fee " + fmtAEV(tx.fee) + "). Tx " + fmtHash(tx.id, 8, 6) + ".");
+    loadBalance();
+    loadHistory();
+  } catch (e) {
+    showNotice("intro", "err", "Send refused: " + e.message);
+  }
+}
+
+async function copyAddr() {
+  try { await navigator.clipboard.writeText(currentAddress || ""); showNotice("intro", "info", "Address copied."); }
+  catch (e) { showNotice("intro", "warn", "Copy blocked by the browser; select the address manually."); }
+}
+
+async function init() {
+  el("btn-generate").addEventListener("click", generate);
+  el("btn-restore").addEventListener("click", restore);
+  el("btn-backup").addEventListener("click", backup);
+  el("btn-copy").addEventListener("click", copyAddr);
+  el("btn-fund").addEventListener("click", fund);
+  el("btn-send").addEventListener("click", send);
+  try {
+    const w = await getJSON("/wallets/custodial");
+    renderWallet(w.address);
+  } catch (e) {
+    if (e.status === 404) {
+      el("card-empty").style.display = "block";
+      showNotice("intro", "info", "No wallet on this node yet. Generate or restore one.");
+    } else {
+      showNotice("intro", "err", "Could not reach the node wallet API: " + e.message);
+    }
+  }
+}
+
+init();
+</script>
+</body>
+</html>

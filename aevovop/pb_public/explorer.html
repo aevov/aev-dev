@@ -1,0 +1,296 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AevQoin Explorer</title>
+<link rel="stylesheet" href="/assets/style.css">
+</head>
+<body>
+<header class="top">
+  <span class="brand">AevQoin</span>
+  <nav>
+    <a href="/">Wallet</a>
+    <a href="/explorer.html" class="active">Explorer</a>
+  </nav>
+  <span class="net" id="net">local node</span>
+</header>
+
+<main>
+  <div class="notice info" id="intro" style="display:none"></div>
+
+  <!-- Chain tip -->
+  <section class="card">
+    <h2><span class="dot teal"></span> Chain tip</h2>
+    <div class="grid">
+      <div class="stat"><div class="label">Height</div><div class="value teal" id="tip-height">—</div></div>
+      <div class="stat"><div class="label">Finalized height</div><div class="value violet" id="tip-finalized">—</div></div>
+      <div class="stat"><div class="label">Transactions in tip</div><div class="value" id="tip-tx">—</div></div>
+      <div class="stat"><div class="label">Finality depth</div><div class="value amber" id="tip-depth">—</div></div>
+    </div>
+    <div class="row small dim" style="margin-top:0.8rem">
+      <div><span class="label" style="text-transform:none;letter-spacing:0">Hash</span><div class="mono" id="tip-hash">—</div></div>
+      <div><span class="label" style="text-transform:none;letter-spacing:0">Producer</span><div class="mono" id="tip-producer">—</div></div>
+      <div><span class="label" style="text-transform:none;letter-spacing:0">Time</span><div class="mono" id="tip-time">—</div></div>
+    </div>
+  </section>
+
+  <!-- Emission progress -->
+  <section class="card">
+    <h2><span class="dot violet"></span> Emission progress</h2>
+    <div class="grid">
+      <div class="stat"><div class="label">Issued (AQ)</div><div class="value teal" id="em-issued">—</div></div>
+      <div class="stat"><div class="label">Remaining (AQ)</div><div class="value amber" id="em-remaining">—</div></div>
+      <div class="stat"><div class="label">Cap (AQ)</div><div class="value" id="em-cap">—</div></div>
+      <div class="stat"><div class="label">Epoch / halving period</div><div class="value violet" id="em-epoch">—</div></div>
+    </div>
+    <div class="progress"><span id="em-bar" style="width:0%"></span></div>
+    <p class="dim small" style="margin-top:0.5rem" id="em-note">Issuance is a count of AQ base units against the fixed cap. No price per AQ is shown.</p>
+  </section>
+
+  <!-- Validator set -->
+  <section class="card">
+    <h2><span class="dot amber"></span> Validator selection</h2>
+    <div class="grid">
+      <div class="stat"><div class="label">Eligible nodes</div><div class="value teal" id="val-count">—</div></div>
+      <div class="stat"><div class="label">Min / max validators</div><div class="value" id="val-bounds">—</div></div>
+      <div class="stat"><div class="label">Min reputation</div><div class="value amber" id="val-rep">—</div></div>
+      <div class="stat"><div class="label">Selected</div><div class="value violet" id="val-selected">—</div></div>
+    </div>
+    <p class="dim small" style="margin-top:0.6rem" id="val-note">A solo local node holds a single standing, so selection reports the shortfall honestly rather than inventing validators.</p>
+  </section>
+
+  <!-- Mempool -->
+  <section class="card">
+    <h2><span class="dot teal"></span> Mempool <span class="badge ok" id="mp-count">0</span></h2>
+    <div id="mp-wrap" style="display:none">
+      <table><thead><tr><th>Hash</th><th>From</th><th>To</th><th class="num">Amount (AQ)</th><th class="num">Fee</th></tr></thead><tbody id="mp-body"></tbody></table>
+    </div>
+    <p class="dim small" id="mp-empty">No pending transactions.</p>
+  </section>
+
+  <!-- Blocks -->
+  <section class="card">
+    <h2><span class="dot violet"></span> Blocks</h2>
+    <div class="row" style="margin-bottom:0.7rem">
+      <div>
+        <label for="blk-limit">Show</label>
+        <select id="blk-limit">
+          <option value="10">10 blocks</option>
+          <option value="20" selected>20 blocks</option>
+          <option value="50">50 blocks</option>
+        </select>
+      </div>
+      <button class="ghost" id="blk-refresh">Refresh</button>
+      <button class="ghost" id="blk-auto">Auto: off</button>
+    </div>
+    <table><thead><tr><th class="num">Height</th><th>Hash</th><th>Time</th><th>Producer</th><th class="num">Tx</th><th class="num">Subsidy (AQ)</th><th>Status</th></tr></thead><tbody id="blk-body"><tr><td colspan="7" class="dim">Loading…</td></tr></tbody></table>
+  </section>
+
+  <!-- Block detail -->
+  <section class="card" id="blk-detail" style="display:none">
+    <h2><span class="dot amber"></span> Block <span class="mono" id="det-height">—</span></h2>
+    <div class="grid">
+      <div class="stat"><div class="label">Hash</div><div class="value mono small" id="det-hash">—</div></div>
+      <div class="stat"><div class="label">Parent hash</div><div class="value mono small" id="det-parent">—</div></div>
+      <div class="stat"><div class="label">Merkle root</div><div class="value mono small" id="det-merkle">—</div></div>
+      <div class="stat"><div class="label">ODU coordinate</div><div class="value violet" id="det-odu">—</div></div>
+    </div>
+    <div class="row small dim" style="margin-top:0.8rem">
+      <div><span class="label" style="text-transform:none;letter-spacing:0">Producer</span><div class="mono" id="det-producer">—</div></div>
+      <div><span class="label" style="text-transform:none;letter-spacing:0">Time</span><div class="mono" id="det-time">—</div></div>
+      <div><span class="label" style="text-transform:none;letter-spacing:0">Contribution score</span><div class="mono" id="det-score">—</div></div>
+      <div><span class="label" style="text-transform:none;letter-spacing:0">Subsidy (AQ)</span><div class="mono" id="det-subsidy">—</div></div>
+    </div>
+    <div style="margin-top:0.8rem">
+      <span class="label">Transactions</span>
+      <div class="mono small" id="det-txs">—</div>
+    </div>
+    <div class="row" style="margin-top:0.8rem">
+      <button class="ghost" id="det-close">Close detail</button>
+    </div>
+  </section>
+</main>
+
+<footer class="bottom">
+  <span class="hue-a">AevQoin explorer</span><span class="sep">·</span>
+  <span class="hue-b">heights, hashes and counts</span><span class="sep">·</span>
+  <span class="hue-c">emission against the 21,000,000 AQ cap</span>
+</footer>
+
+<script src="/assets/app.js"></script>
+<script>
+let autoTimer = null;
+let currentDetail = null;
+
+function fmtTime(iso) {
+  if (!iso) return "—";
+  const d = new Date(iso);
+  if (isNaN(d)) return iso;
+  return d.toISOString().replace("T", " ").slice(0, 19) + "Z";
+}
+
+async function loadTip() {
+  try {
+    const t = await getJSON("/chain/tip");
+    el("tip-height").textContent = fmtCount(t.height);
+    el("tip-finalized").textContent = fmtCount(t.finalized_height);
+    el("tip-tx").textContent = fmtCount(t.tx_count);
+    el("tip-depth").textContent = fmtCount(t.finality_depth);
+    el("tip-hash").textContent = t.hash;
+    el("tip-producer").textContent = t.producer_address || "—";
+    el("tip-time").textContent = fmtTime(t.timestamp);
+    setNet("tip " + t.height);
+  } catch (e) {
+    showNotice("intro", "err", "Tip read failed: " + e.message);
+    setNet("offline");
+  }
+}
+
+async function loadEmission() {
+  try {
+    const e = await getJSON("/chain/emission");
+    el("em-issued").textContent = e.issued_aev;
+    el("em-remaining").textContent = e.remaining_aev;
+    el("em-cap").textContent = e.cap_aev;
+    el("em-epoch").textContent = e.epoch + " / " + e.halving_period;
+    const cap = Number(e.cap_base_units) || 0;
+    const issued = Number(e.issued_base_units) || 0;
+    const pct = cap > 0 ? Math.min(100, (issued / cap) * 100) : 0;
+    el("em-bar").style.width = pct.toFixed(4) + "%";
+    el("em-note").textContent = "Issued " + e.issued_aev + " AQ of " + e.cap_aev +
+      " AQ (" + pct.toFixed(6) + "%). Tip height " + fmtCount(e.tip_height) +
+      ", epoch pool " + fmtCount(e.epoch_blocks) + " blocks. Counts of units, never a price.";
+  } catch (err) {
+    showNotice("intro", "err", "Emission read failed: " + err.message);
+  }
+}
+
+async function loadValidators() {
+  try {
+    const v = await getJSON("/chain/validators");
+    el("val-count").textContent = fmtCount(v.eligible_count);
+    el("val-bounds").textContent = v.min_validators + " / " + v.max_validators;
+    el("val-rep").textContent = v.min_reputation;
+    const sel = Array.isArray(v.selected) ? v.selected : [];
+    el("val-selected").textContent = sel.length ? sel.length + " selected" : "none";
+    el("val-note").textContent = v.note
+      ? "Selection shortfall: " + v.note
+      : "Selected validator set: " + (sel.length ? sel.join(", ") : "empty");
+  } catch (e) {
+    showNotice("intro", "err", "Validator read failed: " + e.message);
+  }
+}
+
+async function loadMempool() {
+  try {
+    const m = await getJSON("/chain/mempool");
+    el("mp-count").textContent = fmtCount(m.count);
+    const txs = Array.isArray(m.txs) ? m.txs : [];
+    if (!txs.length) {
+      el("mp-wrap").style.display = "none";
+      el("mp-empty").style.display = "block";
+      return;
+    }
+    el("mp-empty").style.display = "none";
+    el("mp-wrap").style.display = "block";
+    el("mp-body").innerHTML = txs.map(t =>
+      "<tr>" +
+      "<td class='mono small'>" + fmtHash(t.hash, 8, 6) + "</td>" +
+      "<td class='mono small'>" + fmtHash(t.from, 6, 4) + "</td>" +
+      "<td class='mono small'>" + fmtHash(t.to, 6, 4) + "</td>" +
+      "<td class='num'>" + fmtAEV(t.amount_base) + "</td>" +
+      "<td class='num dim'>" + fmtAEV(t.fee_base) + "</td>" +
+      "</tr>").join("");
+  } catch (e) {
+    el("mp-count").textContent = "err";
+  }
+}
+
+async function loadBlocks() {
+  const limit = el("blk-limit").value;
+  const body = el("blk-body");
+  try {
+    const r = await getJSON("/chain/blocks?limit=" + limit);
+    const blocks = Array.isArray(r.blocks) ? r.blocks : [];
+    if (!blocks.length) {
+      body.innerHTML = '<tr><td colspan="7" class="dim">No blocks yet.</td></tr>';
+      return;
+    }
+    body.innerHTML = blocks.map(b => {
+      const status = b.finalized
+        ? "<span class='badge ok'>finalized</span>"
+        : "<span class='badge pend'>pending</span>";
+      return "<tr data-height='" + b.height + "' class='blk-row' style='cursor:pointer'>" +
+        "<td class='num'>" + b.height + "</td>" +
+        "<td class='mono small'>" + fmtHash(b.hash, 10, 6) + "</td>" +
+        "<td class='num small'>" + esc(fmtTime(b.timestamp)) + "</td>" +
+        "<td class='mono small'>" + fmtHash(b.producer_address, 6, 4) + "</td>" +
+        "<td class='num'>" + fmtCount(b.tx_count) + "</td>" +
+        "<td class='num'>" + esc(b.subsidy_aev) + "</td>" +
+        "<td>" + status + "</td>" +
+        "</tr>";
+    }).join("");
+    body.querySelectorAll(".blk-row").forEach(row => {
+      row.addEventListener("click", () => openDetail(row.getAttribute("data-height")));
+    });
+  } catch (e) {
+    body.innerHTML = '<tr><td colspan="7" class="dim">Blocks read failed: ' + esc(e.message) + "</td></tr>";
+  }
+}
+
+async function openDetail(height) {
+  currentDetail = height;
+  try {
+    const b = await getJSON("/chain/blocks/" + encodeURIComponent(height));
+    el("blk-detail").style.display = "block";
+    el("det-height").textContent = "#" + b.height;
+    el("det-hash").textContent = b.hash;
+    el("det-parent").textContent = b.parent_hash;
+    el("det-merkle").textContent = b.merkle_root;
+    el("det-odu").textContent = b.odu_coordinate;
+    el("det-producer").textContent = b.producer_address || "—";
+    el("det-time").textContent = fmtTime(b.timestamp);
+    el("det-score").textContent = b.contribution_score;
+    el("det-subsidy").textContent = b.subsidy_aev;
+    const txs = Array.isArray(b.tx_hashes) ? b.tx_hashes : [];
+    el("det-txs").textContent = txs.length ? txs.join("\n") : "No transactions in this block.";
+    el("blk-detail").scrollIntoView({ behavior: "smooth", block: "nearest" });
+  } catch (e) {
+    showNotice("intro", "err", "Block detail read failed: " + e.message);
+  }
+}
+
+function closeDetail() {
+  currentDetail = null;
+  el("blk-detail").style.display = "none";
+}
+
+function toggleAuto() {
+  const btn = el("blk-auto");
+  if (autoTimer) {
+    clearInterval(autoTimer);
+    autoTimer = null;
+    btn.textContent = "Auto: off";
+    return;
+  }
+  autoTimer = setInterval(refreshAll, 6000);
+  btn.textContent = "Auto: on";
+}
+
+async function refreshAll() {
+  await Promise.all([loadTip(), loadEmission(), loadValidators(), loadMempool(), loadBlocks()]);
+}
+
+async function init() {
+  el("blk-refresh").addEventListener("click", loadBlocks);
+  el("blk-limit").addEventListener("change", loadBlocks);
+  el("blk-auto").addEventListener("click", toggleAuto);
+  el("det-close").addEventListener("click", closeDetail);
+  await refreshAll();
+}
+
+init();
+</script>
+</body>
+</html>
