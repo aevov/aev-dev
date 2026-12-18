@@ -943,3 +943,235 @@ The migration is additive and its Down removes the nine fields and restores the
 six `reward_type` values. The runtime before the rewrite is recoverable from the
 parent of `af81604`. A rollback leaves the one distributed row and the one
 confirmed transaction in the database; they are rows, not schema.
+
+## 16. Analytics getters against the state the node writes (2026-12-18, owner-approved)
+
+Section 15 closed by naming the analytics collector as broken and outside that
+unit. The owner took it up: "go on", then "go on" again on the plan for units
+(A) through (F) that follows. Five commits, all pushed to
+https://github.com/aevov/aev-dev main: `6d1afed` ("Pin the analytics
+collector's four defects before changing it"), `47b57a4` ("Read the analytics
+collector against the collections the node writes"), `603b36b` ("Read recorded
+metrics back instead of returning zero"), `f6f4967` ("Read the analytics
+getters against the state the node writes") and `d4be6bd` ("Derive published
+uptime from stored blocks instead of a constant").
+
+### Correction to section 15
+
+Section 15's Known bounds records the collector as reading `network_nodes` "at
+:156 and :537". That figure is incomplete: the read of the same collection in
+the top-node list is a third site, at `:476`, in the tree at `6d1afed`. This
+row names the line it corrects and section 15 is left as published.
+
+### The defect, measured before the fix
+
+The reads below ran against the live deployment before any code changed, and
+the before-state is a reading and not an inference from source.
+
+`GET /api/aevovop/analytics/metrics` returned `uptime` 99.5, `active_nodes` 0
+while `GET /api/aevovop/network/nodes?filter=id != ''` returned a node with
+`status` "online", and `total_rewards_issued` 0 while a 10.1 AQ reward had been
+distributed by section 15's run. `active_stakes` 3 was the only field reading
+state. `GET /api/aevovop/analytics/nodes/<id>/metrics` returned 404 and
+`GET /api/aevovop/analytics/top-performers?limit=3` returned 400.
+
+Four separate breaks, each read against the database and not assumed.
+
+The collector read a collection named `network_nodes` at three sites. No
+migration creates it; the registry collection is `neurosymbolic_nodes`, and the
+two per-node reads and the node count therefore refused every read. It read the
+column `last_seen`, which the registry does not write; the column is
+`last_heartbeat`. It passed an empty filter to `FindRecordsByFilter`, which
+refuses an empty filter expression (`daos/record.go:296-298`), and there is no
+`Dao.CountRecords` in v0.22, so a count is a record scan.
+
+The three metric helpers returned constants: `getMetricValue` and
+`getMetricValueWithLabel` returned 0.0 and `getRecentRate` returned 0.0, so
+every field that read a recorded metric published zero whatever was stored.
+
+Both uptime fields were constants: 99.5 for the system and 98.0 for every node.
+
+Two stored forms were measured rather than read from library source, and both
+produced a failing test before the correction. `record.Get("labels")` on a JSON
+field returns `types.JsonRaw` (`type JsonRaw []byte`,
+`tools/types/json_raw.go:10`), not a string, so a `.(string)` assertion matches
+no row. The `timestamp` column holds `types.DefaultDateLayout`,
+`"2006-01-02 15:04:05.000Z"` in UTC (`tools/types/datetime.go:12`), and the
+filter compares it as text, so a param formatted with `time.RFC3339` matches
+zero rows: `'T'` is 0x54 and `' '` is 0x20, so every stored row sorts below the
+param.
+
+### What the code adds
+
+Unit A corrects the collection name at the three sites, the column name, and
+each empty filter with a predicate that holds for every row.
+
+Unit B implements the three helpers as reads over `system_analytics` on its
+`name`, `category`, `value` and `timestamp` columns. The aggregation is not
+written twice: `applyAggregation` (`query_engine.go:330-382`) already handles
+all eight names, so an unsupported one is refused with
+`unknown aggregation function: median` rather than published as zero. An empty
+set returns 0 with no error before that switch, which is why the test for a
+refused aggregation records a row first.
+
+Unit C points the getters at the collections the node writes. Six read helpers
+carry them: `readRows` replaces an empty filter with one that holds for every
+row, `countRows`, `sumFloatColumn`, `avgFloatColumn` and `sumBaseUnitsColumn`
+sit on it, and `maxReadRows` bounds a single read. Node counts, average
+reputation and the top-node list read `neurosymbolic_nodes`; rewards and stakes
+read `reward_distributions` and `stakes` through the base-unit conversion,
+because the analytics types carry AEV while the stored rows hold base units;
+consensus rounds and average votes read `consensus_validations`; chunks and
+bytes read `storage_chunks`; sessions, execution time and confidence read
+`inference_sessions`; pattern count and average quality read `patterns`.
+
+Fields no column holds, and no code measures, stay on the recorded-metric path
+and read 0: API request counts and latency, requests per second, message
+traffic, round duration, failed uploads and downloads, compression ratio,
+validated and rejected patterns, and inference tokens and model count. The
+runbook says so rather than printing a number that looks measured.
+
+Two derived fields change with their inputs. `InferenceMetrics` no longer
+subtracts completed sessions from the total, because `inference_sessions` holds
+no status column and the subtraction would have published every session as
+failed once the total was real. `AverageRewardAmount` divides by the count of
+distributed rows it now reads.
+
+Unit D replaces both constants. System uptime is the share of the trailing
+block slots the chain filled: `chain_blocks` holds one row per appended block
+and PocketBase stamps each row with `created` on insert, so the rows in the
+window are the blocks produced in it and the slots they should have filled are
+the window divided by the cadence. The cadence comes from
+`chain.DefaultConfig().BlockInterval` rather than being repeated here. The
+window is the trailing hour, bounded by the chain's first stored block so a node
+deployed ten minutes ago is measured from its first block rather than from an
+hour ago. A chain with no stored block is refused with `no stored block to
+measure uptime from`. Per-node uptime reads the `node_uptime` metric recorded
+for that node.
+
+The published JSON shape is unchanged: `Uptime` keeps its `json:"uptime"` tag on
+both types and `LastSeen` keeps `json:"last_seen"` while the database column it
+reads is `last_heartbeat`.
+
+### Tests
+
+`internal/analytics/collector_test.go` is the package's first test file. Thirteen
+tests cover a registered node's metrics, the node count over five status values,
+the DAO's refusal of an empty filter with a control that `id != ''` is accepted,
+the top-node order, the two uptime reads, a seeded system and network read, a
+recorded metric read back, aggregation over three rows, an unrecorded metric, a
+refused aggregation, label matching across three rows, and the rate window with
+an older row as the control that including it would read 18.65 instead of 2.
+
+The acceptance read seeds three online registry nodes, one confirmed
+10100000-base-unit reward and one open 100000000-base-unit stake, and reads
+`active_nodes` 3, `total_rewards_issued` 10.1, `active_stakes` 1,
+`network_health` 100, `average_reputation` 45, `total_rewards_distributed`
+10.1, `average_reward_amount` 10.1 and `total_staked` 100.
+
+The full suite is green under `-race`: `go test -race -count=1 ./...` returns rc
+0 with 14 packages `ok`, recorded in `build/analytics-fix/unit-d-full.log`.
+
+Five mutation reads, each recorded in `build/analytics-fix/mutation-sweep.sh`
+with the file's digest before and after and the restore verified by digest: the
+registry collection name (`TestNodeCountCountsRegistryNodes` fails), the
+all-row predicate (`TestNodeCountCountsRegistryNodes` and
+`TestTopNodesListsRegistryNodesByReputation` fail), the timestamp param layout
+(`TestRecentRateDividesByTheWindow` fails reading 0), the base-unit conversion
+(`TestSystemMetricsReadSeededState` fails reading 10100000 where 10.1 is
+required) and the slot cap (`TestUptimeReadsStoredBlocksAndNoConstant` fails
+reading 120).
+
+The first run of that harness graded nothing and exited 0. `go test
+--no-fail-fast` is not a flag of go1.22.12 on this host, and with it the run
+graded the module root, which holds no test files, instead of the package named
+on the command line. Go has no fail-fast to disable, `-failfast` is opt-in and
+off by default, so the flag was removed and the harness now refuses a run whose
+output does not name `github.com/aevov/aevovop/internal/analytics`.
+
+### Live deploy and verification
+
+`fly deploy -c fly.aevqoin.toml --remote-only` from the `d4be6bd` tree: image
+`deployment-01MA567T48BRX2RSE6PZVSPXCP`, machine `784e2930f11668` reached
+started state and smoke checks passed.
+
+The chain carried across the redeploy. Block 918, written at 15:50:19Z before
+the deploy, still returns hash `a384423d6f974d496df70aa7b86fb9590042419d15c3d7ad3bd75d8acc1909fc`
+with timestamp `2026-12-18T15:50:19Z` and producer
+`AEVbbc9c7fc17a02f4343ee06012e21ffe2dcb1cca9`. The tip read 2474 with finalized
+2468 at 18:26:10Z and 2476 with finalized 2470 at 18:26:22Z, two blocks in
+twelve seconds at the 6-second cadence.
+
+The reads ran inside the machine over loopback with busybox wget, because the
+image carries neither curl nor jq. The scripts were pushed as
+`sh -c "echo <base64> | base64 -d > /tmp/<name>.sh"` and read back by digest:
+`f5066c75fb32e4a42e19600bb28b1a1c8860f5a6b2a954353b86c98da4aa6532` for
+`an-probe.sh`, `88bfaf351b6c1384b527b360b26629d901b0d7f6f8353682f989b7d113484e33`
+for `an-probe2.sh`, `db16159f62d52667b028ef2070b59d02bb7f8612f976d9cbd1883619cab4c8a9`
+for `an-money-check.sh`.
+
+`GET /api/aevovop/analytics/metrics` after the fix: `uptime` 99.83333333333333,
+`active_nodes` 3, `total_rewards_issued` 10.1, `active_stakes` 3,
+`consensus_rounds_total` 0, and the five request fields 0.
+
+`GET /api/aevovop/analytics/dashboard` after the fix, section by section:
+system `active_nodes` 3, `total_rewards_issued` 10.1, `active_stakes` 3,
+`uptime` 100; rewards `total_rewards_distributed` 10.1, `pending_rewards` 0,
+`average_reward_amount` 10.1, `total_staked` 300, `total_slashed` 0,
+`transaction_count` 4; network `total_nodes` 3, `online_nodes` 3,
+`average_reputation` 50, `network_health` 100; consensus, storage, inference
+and patterns all 0 because those collections hold no rows on this node.
+
+`GET /api/aevovop/analytics/nodes/val_bfecb5e41878dd9a4afaac1a0fb58e48/metrics`
+returned 200 where it returned 404 before: `reputation_score` 50,
+`total_rewards_earned` 10.1, `last_seen` `2026-12-18T15:50:13.596Z` read from
+`last_heartbeat`, and `uptime` 0 because nothing records `node_uptime`.
+`GET /api/aevovop/analytics/top-performers?limit=3` returned 200 where it
+returned 400 before, listing the three validators by descending reputation.
+
+Money check: the pattern
+`price|usd|dollar|worth|exchange|value per|rate per` and the bracketed dollar
+sign fired on 3 of 3 control lines and on 0 of a negative control line, and
+matched 0 of the analytics metrics read, the dashboard read, the top-performers
+read, the per-node metrics read, the tip, the validator set, the node list and
+the wallet page at 12014 bytes. The explorer page matched 2 lines, both
+statements that no price per AQ is shown: line 48, "Issuance is a count of AQ
+base units against the fixed cap. No price per AQ is shown.", and line 175,
+"Counts of units, never a price."
+
+### Known bounds
+
+`query_engine.go:143` formats the time-range param with `time.RFC3339` while the
+stored `timestamp` column holds `types.DefaultDateLayout`, so
+`POST /api/aevovop/analytics/query` with a time range matches zero rows and
+returns 0. Measured, recorded and not fixed: it is outside the units the owner
+approved, and the correction is the one line unit B applied to its own helper.
+
+The getters discard every read error with `_`, so a read that fails publishes
+zero rather than an error. Changing a public endpoint's failure mode was not in
+the approved plan.
+
+`system_analytics` has no writer in the product. Only
+`POST /api/aevovop/analytics/record` writes it and nothing calls that on a
+schedule, so the fields that read recorded metrics stay 0 until something
+records them. That is why unit C reads the state collections for the fields
+whose state exists there.
+
+No code records `node_uptime`, so per-node uptime reads 0 for every node.
+
+`GET /api/aevovop/network/nodes` with no `filter` parameter still returns 400,
+for the reason section 15 records: the handler passes the empty string and the
+DAO refuses it. The reads above pass a non-empty filter.
+
+`consensus_validations` holds no rows on this node, so the consensus getters
+read 0. The engine writes a row per recorded round
+(`internal/consensus/engine.go:379-388`); no round has been recorded here.
+
+Vote-driven finality, multi-machine federation, on-demand block reads and a
+stake-weighted reputation curve remain the bounds section 14 records.
+
+### Rollback
+
+The change is inside `internal/analytics` only: no migration, no schema change
+and no published JSON shape change. The collector before the fix is recoverable
+from the parent of `6d1afed`.
