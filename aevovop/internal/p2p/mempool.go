@@ -73,3 +73,13 @@ func (m *Mempool) Count() int {
 	defer m.mu.Unlock()
 	return len(m.order)
 }
+
+// Snapshot returns a copy of the pending transactions in arrival order
+// without removing them.
+func (m *Mempool) Snapshot() []Tx {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := make([]Tx, len(m.order))
+	copy(out, m.order)
+	return out
+}

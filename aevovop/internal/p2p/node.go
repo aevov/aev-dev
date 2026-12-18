@@ -508,6 +508,9 @@ func (n *Node) sendMessage(sess *aevip.Session, msg Message) error {
 // serializes its own accesses through chainMu.
 func (n *Node) Chain() *chain.Chain { return n.ch }
 
+// NodeID returns this node's identity from its hello messages.
+func (n *Node) NodeID() string { return n.cfg.NodeID }
+
 // TipHeight returns the current chain tip height.
 func (n *Node) TipHeight() int64 {
 	n.chainMu.Lock()
@@ -529,3 +532,31 @@ func (n *Node) SessionCount() int {
 func (n *Node) Counters() (relayed, rejected uint64) {
 	return n.relayed.Load(), n.rejected.Load()
 }
+
+// TipBlock returns the current tip block under the node's chain lock. A block
+// is immutable once appended, so reading the returned block's fields after the
+// lock is released does not race with the producer loop.
+func (n *Node) TipBlock() *chain.Block {
+	n.chainMu.Lock()
+	defer n.chainMu.Unlock()
+	return n.ch.Tip()
+}
+
+// TipAndFinalized returns the tip height and the finalized height under the
+// node's chain lock, so the two are read from one consistent chain state.
+func (n *Node) TipAndFinalized() (int64, int64) {
+	n.chainMu.Lock()
+	defer n.chainMu.Unlock()
+	return n.ch.Tip().Height, n.ch.FinalizedHeight()
+}
+
+// BlockAtHeight returns the block at a height under the node's chain lock.
+func (n *Node) BlockAtHeight(height int64) (*chain.Block, bool) {
+	n.chainMu.Lock()
+	defer n.chainMu.Unlock()
+	return n.ch.Get(height)
+}
+
+// MempoolSnapshot returns a copy of the pending transactions in arrival order
+// without removing them, for read-only explorer access.
+func (n *Node) MempoolSnapshot() []Tx { return n.mempool.Snapshot() }

@@ -2,6 +2,7 @@ package server
 
 import (
 	"github.com/aevov/aevovop/internal/handlers"
+	"github.com/aevov/aevovop/internal/p2p"
 	"github.com/pocketbase/pocketbase"
 	"github.com/pocketbase/pocketbase/core"
 )
@@ -107,6 +108,24 @@ func RegisterCustomRoutes(app *pocketbase.PocketBase, e *core.ServeEvent) error 
 	api.GET("/security/policy/:id", securityHandlers.GetSecurityPolicy)
 	api.POST("/security/policy", securityHandlers.UpdateSecurityPolicy)
 	api.POST("/security/scan/process/:pid", securityHandlers.ScanProcess)
+
+	return nil
+}
+
+// RegisterExplorerRoutes adds the block-explorer read API over a running node.
+// It is separate from RegisterCustomRoutes so the wallet CLI test, which builds
+// a node-free route table, is unaffected. main.go calls this after starting the
+// ChainService.
+func RegisterExplorerRoutes(e *core.ServeEvent, node *p2p.Node) error {
+	chainHandlers := handlers.NewChainHandlers(node)
+	api := e.Router.Group("/api/aevovop")
+
+	api.GET("/chain/tip", chainHandlers.Tip)
+	api.GET("/chain/blocks", chainHandlers.Blocks)
+	api.GET("/chain/blocks/:height", chainHandlers.BlockByHeight)
+	api.GET("/chain/mempool", chainHandlers.Mempool)
+	api.GET("/chain/validators", chainHandlers.Validators)
+	api.GET("/chain/emission", chainHandlers.Emission)
 
 	return nil
 }
