@@ -2,7 +2,7 @@
 // Every amount is an integer count of base units rendered as a whole-AEV
 // string at 6 decimals, or a plain count. Nothing here is a price per AQ.
 
-const API = "/api/aevovop";
+const API = "api/aevovop";
 
 function el(id) { return document.getElementById(id); }
 
