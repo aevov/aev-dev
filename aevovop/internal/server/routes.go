@@ -72,6 +72,15 @@ func RegisterCustomRoutes(app *pocketbase.PocketBase, e *core.ServeEvent) error 
 	api.POST("/wallets/transfer-signed", rewardsHandlers.TransferSigned)
 	api.GET("/wallets/:address/transactions", rewardsHandlers.GetTransactionHistory)
 
+	// Wallet UI endpoints: node-held custodial wallet, local dev funding and
+	// a server-signed send. These back the web wallet page.
+	api.POST("/wallets/custodial/generate", rewardsHandlers.GenerateCustodialWallet)
+	api.POST("/wallets/custodial/restore", rewardsHandlers.RestoreCustodialWallet)
+	api.GET("/wallets/custodial", rewardsHandlers.GetCustodialWallet)
+	api.GET("/wallets/custodial/backup", rewardsHandlers.BackupCustodialWallet)
+	api.POST("/wallets/dev/fund", rewardsHandlers.DevFund)
+	api.POST("/wallets/send", rewardsHandlers.SendCustodial)
+
 	// Transaction endpoints
 	api.GET("/transactions/:id", rewardsHandlers.GetTransaction)
 

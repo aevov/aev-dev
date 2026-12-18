@@ -3,11 +3,13 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/aevov/aevovop/internal/rewards"
@@ -350,4 +352,188 @@ func postExpectingRefusal(t *testing.T, url string, body interface{}) int {
 		t.Logf("refusal response body: %s", raw.String())
 	}
 	return resp.StatusCode
+}
+
+// TestWalletUICustodialFlow drives the web wallet UI backend over HTTP:
+// generate a node-held custodial wallet, fund it with local dev funding, send
+// a signed transfer to a registered recipient, and read the balances and the
+// backup back. It grades the refusals too: a second generate without force and
+// a zero-amount send are both refused 400.
+func TestWalletUICustodialFlow(t *testing.T) {
+	t.Setenv("AEVQOIN_CUSTODIAL_KEYSTORE", filepath.Join(t.TempDir(), "custodial.json"))
+	_, ts := newTestNode(t)
+	nodeURL := ts.URL
+
+	var gen struct {
+		Address   string `json:"address"`
+		PublicKey string `json:"public_key"`
+		BackupB64 string `json:"backup_b64"`
+	}
+	if err := postJSON(nodeURL+"/api/aevovop/wallets/custodial/generate", map[string]string{}, &gen); err != nil {
+		t.Fatalf("generate custodial wallet: %v", err)
+	}
+	if !strings.HasPrefix(gen.Address, "AEV") {
+		t.Errorf("custodial address %q does not carry the AEV prefix", gen.Address)
+	}
+	if gen.PublicKey == "" {
+		t.Errorf("generate returned no public key")
+	}
+	if gen.BackupB64 == "" {
+		t.Fatalf("generate returned no backup")
+	}
+	backup, err := base64.StdEncoding.DecodeString(gen.BackupB64)
+	if err != nil {
+		t.Fatalf("backup is not base64: %v", err)
+	}
+	var ks walletstore.KeyStore
+	if err := json.Unmarshal(backup, &ks); err != nil {
+		t.Fatalf("backup is not a keystore: %v", err)
+	}
+	if err := ks.Validate(); err != nil {
+		t.Fatalf("backup failed validation: %v", err)
+	}
+	if ks.Address != gen.Address {
+		t.Errorf("backup address %s does not match the returned address %s", ks.Address, gen.Address)
+	}
+
+	// A second generate refuses without force.
+	if code := postExpectingRefusal(t, nodeURL+"/api/aevovop/wallets/custodial/generate", map[string]string{}); code != http.StatusBadRequest {
+		t.Errorf("second generate status = %d, want 400", code)
+	}
+
+	// A registered recipient to send to.
+	recipientKS, err := walletstore.Generate()
+	if err != nil {
+		t.Fatalf("recipient keygen: %v", err)
+	}
+	createWallet(t, nodeURL, recipientKS.PublicKey)
+
+	// Local dev funding: 10 AEV.
+	funded := int64(10 * rewards.BaseUnitsPerAEV)
+	var fundResp struct {
+		FundedBaseUnits int64                 `json:"funded_base_units"`
+		Balance         rewards.BalanceResponse `json:"balance"`
+	}
+	if err := postJSON(nodeURL+"/api/aevovop/wallets/dev/fund",
+		map[string]interface{}{"address": gen.Address, "amount_base": funded}, &fundResp); err != nil {
+		t.Fatalf("dev fund: %v", err)
+	}
+	if fundResp.Balance.Balance != funded {
+		t.Errorf("funded balance = %d, want %d", fundResp.Balance.Balance, funded)
+	}
+
+	// Send 1.5 AEV.
+	amountBase := int64(1500000)
+	var tx rewards.Transaction
+	if err := postJSON(nodeURL+"/api/aevovop/wallets/send",
+		map[string]interface{}{"to": recipientKS.Address, "amount_base": amountBase}, &tx); err != nil {
+		t.Fatalf("send: %v", err)
+	}
+	if tx.From != gen.Address {
+		t.Errorf("tx from = %s, want %s", tx.From, gen.Address)
+	}
+	if tx.To != recipientKS.Address {
+		t.Errorf("tx to = %s, want %s", tx.To, recipientKS.Address)
+	}
+	if tx.Amount != amountBase {
+		t.Errorf("tx amount = %d, want %d", tx.Amount, amountBase)
+	}
+
+	recipientBal := getBalance(t, nodeURL, recipientKS.Address)
+	if recipientBal.Balance != amountBase {
+		t.Errorf("recipient balance = %d, want %d", recipientBal.Balance, amountBase)
+	}
+	senderBal := getBalance(t, nodeURL, gen.Address)
+	if want := funded - amountBase - tx.Fee; senderBal.Balance != want {
+		t.Errorf("sender balance = %d, want %d (funded %d - amount %d - fee %d)",
+			senderBal.Balance, want, funded, amountBase, tx.Fee)
+	}
+
+	// The node reports the custodial address.
+	var cur struct {
+		Address string `json:"address"`
+	}
+	if err := getJSON(nodeURL+"/api/aevovop/wallets/custodial", &cur); err != nil {
+		t.Fatalf("get custodial: %v", err)
+	}
+	if cur.Address != gen.Address {
+		t.Errorf("current address = %s, want %s", cur.Address, gen.Address)
+	}
+
+	// The backup download matches the generate backup.
+	var bk struct {
+		Address   string `json:"address"`
+		BackupB64 string `json:"backup_b64"`
+	}
+	if err := getJSON(nodeURL+"/api/aevovop/wallets/custodial/backup", &bk); err != nil {
+		t.Fatalf("backup: %v", err)
+	}
+	if bk.BackupB64 != gen.BackupB64 {
+		t.Errorf("backup download does not match the generate backup")
+	}
+
+	// A zero-amount send is refused.
+	if code := postExpectingRefusal(t, nodeURL+"/api/aevovop/wallets/send",
+		map[string]interface{}{"to": recipientKS.Address, "amount_base": 0}); code != http.StatusBadRequest {
+		t.Errorf("zero-amount send status = %d, want 400", code)
+	}
+}
+
+// TestWalletUIRestoreCustodial restores a different key over the node's
+// custodial wallet and confirms the node and the persisted keystore both move
+// to the restored address. A non-base64 backup is refused.
+func TestWalletUIRestoreCustodial(t *testing.T) {
+	keystorePath := filepath.Join(t.TempDir(), "custodial.json")
+	t.Setenv("AEVQOIN_CUSTODIAL_KEYSTORE", keystorePath)
+	_, ts := newTestNode(t)
+	nodeURL := ts.URL
+
+	var gen struct {
+		Address string `json:"address"`
+	}
+	if err := postJSON(nodeURL+"/api/aevovop/wallets/custodial/generate", map[string]string{}, &gen); err != nil {
+		t.Fatalf("generate: %v", err)
+	}
+
+	other, err := walletstore.Generate()
+	if err != nil {
+		t.Fatalf("second keygen: %v", err)
+	}
+	otherData, err := json.Marshal(other)
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	var res struct {
+		Address string `json:"address"`
+	}
+	if err := postJSON(nodeURL+"/api/aevovop/wallets/custodial/restore",
+		map[string]string{"backup_b64": base64.StdEncoding.EncodeToString(otherData)}, &res); err != nil {
+		t.Fatalf("restore: %v", err)
+	}
+	if res.Address != other.Address {
+		t.Errorf("restored address = %s, want %s", res.Address, other.Address)
+	}
+
+	var cur struct {
+		Address string `json:"address"`
+	}
+	if err := getJSON(nodeURL+"/api/aevovop/wallets/custodial", &cur); err != nil {
+		t.Fatalf("get custodial: %v", err)
+	}
+	if cur.Address != other.Address {
+		t.Errorf("node address after restore = %s, want %s", cur.Address, other.Address)
+	}
+
+	onDisk, err := walletstore.Load(keystorePath)
+	if err != nil {
+		t.Fatalf("load persisted keystore: %v", err)
+	}
+	if onDisk.Address != other.Address {
+		t.Errorf("persisted keystore address = %s, want %s", onDisk.Address, other.Address)
+	}
+
+	if code := postExpectingRefusal(t, nodeURL+"/api/aevovop/wallets/custodial/restore",
+		map[string]string{"backup_b64": "not-base64!!"}); code != http.StatusBadRequest {
+		t.Errorf("non-base64 restore status = %d, want 400", code)
+	}
 }
