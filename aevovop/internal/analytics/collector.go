@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/aevov/aevovop/internal/chain"
 	"github.com/aevov/aevovop/internal/rewards"
 	"github.com/pocketbase/pocketbase"
 	"github.com/pocketbase/pocketbase/models"
@@ -661,14 +662,68 @@ func (c *Collector) getStakeCount(ctx context.Context, includeUnstaked bool) (in
 	return c.countRows("stakes", filter, "", nil)
 }
 
+// uptimeWindow is the trailing span system uptime is measured over. A chain
+// younger than the window is measured from its first stored block instead, so a
+// node deployed ten minutes ago does not publish ten minutes of missing slots.
+const uptimeWindow = time.Hour
+
+// calculateUptime measures the share of the trailing block slots the chain
+// filled. One row in chain_blocks is written per appended block, and PocketBase
+// stamps each row with created when it is inserted, so the rows in the window
+// are the blocks produced in it and the slots they should have filled are the
+// window divided by the block cadence. Both constants come from the chain's own
+// configuration rather than being repeated here.
 func (c *Collector) calculateUptime(ctx context.Context) (float64, error) {
-	// Would calculate based on health check metrics
-	return 99.5, nil
+	interval := chain.DefaultConfig().BlockInterval
+
+	// The chain's first stored block bounds the window: a node deployed ten
+	// minutes ago is measured from its first block rather than from an hour ago,
+	// so it does not publish ten minutes of slots it never had. One row is read
+	// for this, which is why the read is bounded here instead of going through
+	// readRows.
+	first, err := c.app.Dao().FindRecordsByFilter("chain_blocks", "height >= 0", "created", 1, 0, nil)
+	if err != nil {
+		return 0, fmt.Errorf("reading the first stored block: %w", err)
+	}
+	if len(first) == 0 {
+		return 0, fmt.Errorf("no stored block to measure uptime from")
+	}
+
+	now := time.Now().UTC()
+	windowStart := now.Add(-uptimeWindow)
+	if stored := first[0].GetDateTime("created").Time().UTC(); stored.After(windowStart) {
+		windowStart = stored
+	}
+
+	span := now.Sub(windowStart)
+	expected := int(span / interval)
+	if expected < 1 {
+		// Fewer than one whole interval has elapsed since the first stored
+		// block, so no slot has come due yet.
+		return 100, nil
+	}
+
+	observed, err := c.countRows("chain_blocks", "created >= {:since}", "", map[string]interface{}{
+		"since": windowStart.Format(types.DefaultDateLayout),
+	})
+	if err != nil {
+		return 0, err
+	}
+
+	if observed >= expected {
+		return 100, nil
+	}
+
+	return float64(observed) / float64(expected) * 100, nil
 }
 
+// calculateNodeUptime reads the node_uptime metric recorded for a node. No code
+// in the node records one yet, so this reads 0 until something does; the
+// constant it replaced published 98.0 for every node whatever its state. The
+// package has no "last" aggregation, so several recorded rows read as their
+// average.
 func (c *Collector) calculateNodeUptime(ctx context.Context, nodeID string) (float64, error) {
-	// Would calculate based on node heartbeats
-	return 98.0, nil
+	return c.getMetricValueWithLabel(ctx, "node_uptime", CategoryNode, "node_id", nodeID, AggregationAvg)
 }
 
 func (c *Collector) getTotalRewardsForNode(ctx context.Context, nodeID string) (float64, error) {

@@ -2,6 +2,7 @@ package analytics
 
 import (
 	"context"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -11,6 +12,7 @@ import (
 	pbmigrations "github.com/pocketbase/pocketbase/migrations"
 	"github.com/pocketbase/pocketbase/models"
 	"github.com/pocketbase/pocketbase/tools/migrate"
+	"github.com/pocketbase/pocketbase/tools/types"
 )
 
 // bootstrapApp creates a PocketBase app on a temporary data directory, runs
@@ -189,28 +191,94 @@ func TestTopNodesListsRegistryNodesByReputation(t *testing.T) {
 	}
 }
 
-// TestUptimeIsAFabricatedConstant pins the two constants that reach a public
-// JSON field. Neither reads the database, so the published uptime does not
-// depend on the node's state at all.
-func TestUptimeIsAFabricatedConstant(t *testing.T) {
+// seedStoredBlock writes one chain_blocks row through the same three fields
+// ChainStore.Append writes. The created column is the wall clock the dao stamps
+// on insert, which is what the uptime derivation counts.
+func seedStoredBlock(t *testing.T, app *pocketbase.PocketBase, height int64, created time.Time) {
+	t.Helper()
+
+	collection, err := app.Dao().FindCollectionByNameOrId("chain_blocks")
+	if err != nil {
+		t.Fatalf("chain_blocks collection: %v", err)
+	}
+
+	record := models.NewRecord(collection)
+	record.Set("height", height)
+	record.Set("hash", strings.Repeat("0123456789abcdef", 4))
+	record.Set("block", `{"Height":`+strconv.FormatInt(height, 10)+`}`)
+	record.Set("created", created.UTC().Format(types.DefaultDateLayout))
+
+	if err := app.Dao().SaveRecord(record); err != nil {
+		t.Fatalf("save block at height %d: %v", height, err)
+	}
+}
+
+// TestUptimeReadsStoredBlocksAndNoConstant: system uptime is the share of the
+// trailing block slots the chain filled, and per-node uptime is the recorded
+// metric. A chain with no stored block is refused rather than published as a
+// number, a chain whose blocks fill every elapsed slot reads 100 rather than the
+// 99.5 and 98.0 constants, and a node with no recorded metric reads 0 rather
+// than 98.0.
+func TestUptimeReadsStoredBlocksAndNoConstant(t *testing.T) {
 	app := bootstrapApp(t)
 	ctx := context.Background()
 	c := NewCollector(app, DefaultCollectorConfig())
 
-	systemUptime, err := c.calculateUptime(ctx)
-	if err != nil {
-		t.Fatalf("calculateUptime: %v", err)
+	_, err := c.calculateUptime(ctx)
+	if err == nil {
+		t.Fatal("expected an empty chain to be refused rather than published as an uptime")
 	}
-	if systemUptime != 99.5 {
-		t.Errorf("system uptime = %v, want the fabricated 99.5", systemUptime)
+	if !strings.Contains(err.Error(), "no stored block") {
+		t.Errorf("refusal does not name the empty chain: %v", err)
 	}
 
-	nodeUptime, err := c.calculateNodeUptime(ctx, "val_charactest00000000000000000000000000")
+	nodeUptime, err := c.calculateNodeUptime(ctx, "val_acceptance000000000000000000000000000")
 	if err != nil {
 		t.Fatalf("calculateNodeUptime: %v", err)
 	}
-	if nodeUptime != 98.0 {
-		t.Errorf("node uptime = %v, want the fabricated 98.0", nodeUptime)
+	if nodeUptime != 0 {
+		t.Errorf("node uptime = %v, want 0 while nothing records node_uptime", nodeUptime)
+	}
+
+	// Six blocks 6 seconds apart fill the 5 slots the 30-second span holds, so
+	// the read is 100. Two blocks 30 seconds apart would leave 3 slots empty and
+	// read 40, which the next test covers.
+	now := time.Now().UTC()
+	for i := int64(0); i < 6; i++ {
+		seedStoredBlock(t, app, i+1, now.Add(-time.Duration(5-i)*6*time.Second))
+	}
+
+	blocks, err := c.calculateUptime(ctx)
+	if err != nil {
+		t.Fatalf("calculateUptime: %v", err)
+	}
+	if blocks != 100 {
+		t.Errorf("uptime with a block in every elapsed slot = %v, want 100", blocks)
+	}
+}
+
+// TestUptimeCountsAMissingSlot: rows spread far apart leave slots empty, and the
+// read reports the share that is filled. Ten rows one minute apart cover 9
+// minutes, which holds 90 slots at the 6-second cadence, so the read is a share
+// near 11 percent. The same ten rows one second apart would cover 9 seconds and
+// 1 slot, and read 100, so the read fails if the cadence or the window stops
+// being applied.
+func TestUptimeCountsAMissingSlot(t *testing.T) {
+	app := bootstrapApp(t)
+	ctx := context.Background()
+	c := NewCollector(app, DefaultCollectorConfig())
+
+	now := time.Now().UTC()
+	for i := int64(0); i < 10; i++ {
+		seedStoredBlock(t, app, i+1, now.Add(-time.Duration(i)*time.Minute))
+	}
+
+	uptime, err := c.calculateUptime(ctx)
+	if err != nil {
+		t.Fatalf("calculateUptime: %v", err)
+	}
+	if uptime < 5 || uptime > 20 {
+		t.Errorf("uptime = %v, want a share near 11 percent for 10 rows across 90 slots", uptime)
 	}
 }
 
