@@ -258,3 +258,51 @@ in blocks until a redeploy lands e599b72. A redeploy also resets `pb_data`
 (ephemeral across redeploys), so the chain returns to genesis and the wallets
 and balances on the live node are removed unless a persistent volume is attached
 first.
+
+## 11. Redeploy of the block-inclusion fix (2026-12-18T08:3xZ) — done, door hanging
+
+The owner authorized the redeploy ("Redeploy now", accepting the `pb_data`
+reset). The fix at e599b72 was deployed to the live fly app.
+
+Build and deploy:
+
+```sh
+cd aev-dev
+docker build -f aevovop/deploy/Dockerfile -t aevqoin-node:local .   # local smoke
+fly deploy -c fly.aevqoin.toml --remote-only                        # live
+```
+
+The local image (sha256 dfe22c31475a...) passed a full end-to-end check before
+the deploy: a custodial wallet was generated, dev-funded 10 AQ, a CLI recipient
+registered, 1.5 AQ sent, the transfer recorded `block_height` 13 within about
+4 s, and block 13 carried the transfer hash with `tx_count` 1. The health JSON
+200, `/` 200 (10,545 B — larger than the pre-fix 10,396 B because of the new
+Block column) and `/explorer.html` 200 (12,972 B).
+
+The remote deploy produced image
+`aevqoin-node:deployment-01MA44BTRS5V3265PM7S2E6RH9` (17 MB); machine
+286565d4a460e8 (iad) advanced to version 3, reached started state and passed
+the fly machine checks.
+
+Live verification, through `fly ssh console` (the door was hanging — see below):
+the chain tip ran (height 62 then 84, `tx_count` 0 on the empty blocks), a
+custodial wallet AEV7e69db2a61ca8e958bc5009b9ba8f454633bb5f6 was generated and
+funded 10 AQ, recipient AEV33780a2cffcc3cdab358651c88ef23074775f2ed registered,
+1.5 AQ sent (tx hash
+7eeff68fd69e09018b6748bcf4831c762a91af0abbdb47f1aa8a78943167d7f0), and the
+transfer recorded `block_height` 84 — block 84 carries that hash. The block
+inclusion fix is live and working on the production machine.
+
+Door outage observed during verification, not caused by this deploy: the door
+host archive1.web5-q.com (152.53.168.39) answers ICMP and completes a TLS 1.3
+handshake (certificate CN=archive1.web5-q.com), but every HTTP request then
+hangs with no response — `/drive.q/` as well as `/aevqoin.q/`. TCP 443 is open;
+the hang is after the handshake. Both labels are fly apps behind the door, so
+the symptom points at the door's caddy or its 6PN path to fly, not at the
+aevqoin machine, which fly ssh reaches and which serves correctly. The door was
+not modified in this run; restoring it is a separate door-side action. The fix
+is reachable through the door once the door stops hanging.
+
+Rollback: `fly releases undo -a aevqoin-node` reverts to the pre-fix image
+(deployment-01MA3CF0BQM4XNHPAHM51ZEKP3). The door rollback in section 8 is
+unrelated and was not touched.
