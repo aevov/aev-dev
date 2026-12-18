@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/pocketbase/pocketbase"
+	"github.com/pocketbase/pocketbase/tools/types"
 )
 
 // QueryEngine executes analytics queries
@@ -124,8 +125,11 @@ func (qe *QueryEngine) queryMetricForTimeRange(ctx context.Context, metric strin
 	filter := "name = {:metric} && timestamp >= {:start} && timestamp <= {:end}"
 	params := map[string]interface{}{
 		"metric": metric,
-		"start":  startTime.Format(time.RFC3339),
-		"end":    endTime.Format(time.RFC3339),
+		// The timestamp column holds PocketBase's date layout in UTC and the DAO
+		// compares date columns as text, so an RFC3339 param matches no row and the
+		// query reads 0 for every time range.
+		"start": startTime.UTC().Format(types.DefaultDateLayout),
+		"end":   endTime.UTC().Format(types.DefaultDateLayout),
 	}
 
 	if category != "" {
@@ -217,10 +221,10 @@ func (qe *QueryEngine) QuerySystemTrends(ctx context.Context, startTime, endTime
 	}
 
 	categories := map[string]MetricCategory{
-		"requests_total":     CategorySystem,
-		"request_latency":    CategorySystem,
-		"active_nodes":       CategoryNetwork,
-		"consensus_rounds":   CategoryConsensus,
+		"requests_total":      CategorySystem,
+		"request_latency":     CategorySystem,
+		"active_nodes":        CategoryNetwork,
+		"consensus_rounds":    CategoryConsensus,
 		"rewards_distributed": CategoryReward,
 	}
 
