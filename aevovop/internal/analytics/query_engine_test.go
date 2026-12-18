@@ -131,3 +131,55 @@ func TestTimeSeriesBucketsMatchTheStoredDateLayout(t *testing.T) {
 		t.Errorf("non-zero points = %d, want exactly the one bucket that holds the recorded minute", nonZero)
 	}
 }
+
+// TestAQueryPathReportsAFailedReadInsteadOfAnEmptySet: four query paths dropped
+// a read that failed and published what was left — a series with a hole in it,
+// a trend map missing a metric, a comparison missing an entity — with no
+// indication that anything went unread. The collection the query engine reads is
+// deleted so every one of those reads fails, and each path is asserted on
+// separately so a mutation at one site does not hide the other three.
+func TestAQueryPathReportsAFailedReadInsteadOfAnEmptySet(t *testing.T) {
+	app := bootstrapApp(t)
+	ctx := context.Background()
+	c := NewCollector(app, DefaultCollectorConfig())
+	qe := NewQueryEngine(app, c)
+
+	collection, err := app.Dao().FindCollectionByNameOrId("system_analytics")
+	if err != nil {
+		t.Fatalf("find system_analytics: %v", err)
+	}
+	if err := app.Dao().DeleteCollection(collection); err != nil {
+		t.Fatalf("delete system_analytics: %v", err)
+	}
+
+	start := time.Date(2026, 12, 18, 10, 0, 0, 0, time.UTC)
+	end := start.Add(4 * time.Hour)
+
+	req := &QueryRequest{
+		Metric:      "requests_total",
+		Category:    CategorySystem,
+		StartTime:   &start,
+		EndTime:     &end,
+		Interval:    "1h",
+		Aggregation: "sum",
+	}
+	series, err := qe.executeTimeSeriesQuery(ctx, req)
+	if err == nil {
+		t.Errorf("executeTimeSeriesQuery on a deleted collection returned %d data points instead of an error", len(series.DataPoints))
+	}
+
+	nodeSeries, err := qe.QueryNodePerformance(ctx, "val_acceptance000000000000000000000000000", start, end, "1h")
+	if err == nil {
+		t.Errorf("QueryNodePerformance on a deleted collection returned %d series instead of an error", len(nodeSeries))
+	}
+
+	trends, err := qe.QuerySystemTrends(ctx, start, end, "1h")
+	if err == nil {
+		t.Errorf("QuerySystemTrends on a deleted collection returned %d series instead of an error", len(trends))
+	}
+
+	comparison, err := qe.QueryComparison(ctx, "requests_total", CategorySystem, []string{"aev0000000000000000000000000000000000000"}, start, end)
+	if err == nil {
+		t.Errorf("QueryComparison on a deleted collection returned %d entities instead of an error", len(comparison))
+	}
+}

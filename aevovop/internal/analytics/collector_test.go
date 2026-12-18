@@ -215,21 +215,31 @@ func seedStoredBlock(t *testing.T, app *pocketbase.PocketBase, height int64, cre
 
 // TestUptimeReadsStoredBlocksAndNoConstant: system uptime is the share of the
 // trailing block slots the chain filled, and per-node uptime is the recorded
-// metric. A chain with no stored block is refused rather than published as a
-// number, a chain whose blocks fill every elapsed slot reads 100 rather than the
-// 99.5 and 98.0 constants, and a node with no recorded metric reads 0 rather
-// than 98.0.
+// metric. A chain with no stored block reads 0 and not an error, because a node
+// that has not produced a block has filled no slots and the getters now return a
+// failed read instead of a zero, so a refusal here would turn
+// /analytics/metrics into an error for every fresh node; a chain whose blocks
+// fill every elapsed slot reads 100 rather than the 99.5 and 98.0 constants; and
+// a node with no recorded metric reads 0 rather than 98.0.
 func TestUptimeReadsStoredBlocksAndNoConstant(t *testing.T) {
 	app := bootstrapApp(t)
 	ctx := context.Background()
 	c := NewCollector(app, DefaultCollectorConfig())
 
-	_, err := c.calculateUptime(ctx)
-	if err == nil {
-		t.Fatal("expected an empty chain to be refused rather than published as an uptime")
+	empty, err := c.calculateUptime(ctx)
+	if err != nil {
+		t.Fatalf("calculateUptime on a chain with no stored block: %v", err)
 	}
-	if !strings.Contains(err.Error(), "no stored block") {
-		t.Errorf("refusal does not name the empty chain: %v", err)
+	if empty != 0 {
+		t.Errorf("uptime with no stored block = %v, want 0", empty)
+	}
+
+	system, err := c.GetSystemMetrics(ctx)
+	if err != nil {
+		t.Fatalf("GetSystemMetrics on a chain with no stored block: %v", err)
+	}
+	if system.Uptime != 0 {
+		t.Errorf("published uptime with no stored block = %v, want 0", system.Uptime)
 	}
 
 	nodeUptime, err := c.calculateNodeUptime(ctx, "val_acceptance000000000000000000000000000")
@@ -575,5 +585,88 @@ func TestRecentRateDividesByTheWindow(t *testing.T) {
 
 	if _, err := c.getRecentRate(ctx, "acceptance_requests_total", CategorySystem, 0); err == nil {
 		t.Error("expected a zero window to be refused")
+	}
+}
+
+// TestAGetterReportsAFailedReadInsteadOfZero: a read that fails is returned, not
+// published as a zero. Two collections are deleted from a migrated database, so
+// reads the getters make cannot succeed: the storage and system getters must
+// return an error naming the collection rather than a metrics struct of zeros,
+// the dashboard must fail with them, and the top-node list must fail rather than
+// drop a registry row whose metrics could not be read. Before this change every
+// read error was discarded with _ and the endpoints published 0 for a collection
+// that could not be read at all.
+func TestAGetterReportsAFailedReadInsteadOfZero(t *testing.T) {
+	app := bootstrapApp(t)
+	ctx := context.Background()
+	c := NewCollector(app, DefaultCollectorConfig())
+
+	seedRegistryNode(t, app, "val_acceptance000000000000000000000000000", "online", 50)
+
+	for _, name := range []string{"storage_chunks", "reward_distributions"} {
+		collection, err := app.Dao().FindCollectionByNameOrId(name)
+		if err != nil {
+			t.Fatalf("find %s: %v", name, err)
+		}
+		if err := app.Dao().DeleteCollection(collection); err != nil {
+			t.Fatalf("delete %s: %v", name, err)
+		}
+	}
+
+	storage, err := c.GetStorageMetrics(ctx)
+	if err == nil {
+		t.Fatalf("GetStorageMetrics on a missing collection returned %v instead of an error", storage)
+	}
+	if !strings.Contains(err.Error(), "storage_chunks") {
+		t.Errorf("the error does not name the collection that could not be read: %v", err)
+	}
+
+	if system, err := c.GetSystemMetrics(ctx); err == nil {
+		t.Errorf("GetSystemMetrics on a missing collection returned %v instead of an error", system)
+	}
+
+	if dashboard, err := c.GetDashboardData(ctx); err == nil {
+		t.Errorf("GetDashboardData on a missing collection returned %v instead of an error", dashboard)
+	}
+
+	top, err := c.getTopNodes(ctx, 10)
+	if err == nil {
+		t.Fatalf("getTopNodes with a node whose rewards could not be read returned %d nodes instead of an error", len(top))
+	}
+	if !strings.Contains(err.Error(), "reward_distributions") {
+		t.Errorf("the top-node error does not name the collection that could not be read: %v", err)
+	}
+}
+
+// TestARecordedMetricReportsAFailedWriteInsteadOfSuccess: the write path looked
+// the collection up and returned nil when the lookup failed, so
+// POST /analytics/record answered success for a metric that was never stored.
+// The collection is deleted here because a write that cannot find its table is
+// the failure this row grades, and no other input produces it.
+func TestARecordedMetricReportsAFailedWriteInsteadOfSuccess(t *testing.T) {
+	app := bootstrapApp(t)
+	ctx := context.Background()
+	c := NewCollector(app, DefaultCollectorConfig())
+
+	collection, err := app.Dao().FindCollectionByNameOrId("system_analytics")
+	if err != nil {
+		t.Fatalf("find system_analytics: %v", err)
+	}
+	if err := app.Dao().DeleteCollection(collection); err != nil {
+		t.Fatalf("delete system_analytics: %v", err)
+	}
+
+	err = c.RecordMetric(ctx, &Metric{
+		Name:      "requests_total",
+		Type:      MetricTypeCounter,
+		Category:  CategorySystem,
+		Value:     5,
+		Timestamp: time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC),
+	})
+	if err == nil {
+		t.Fatal("RecordMetric with the collection deleted returned nil instead of an error")
+	}
+	if !strings.Contains(err.Error(), "system_analytics") {
+		t.Errorf("the error does not name the collection that could not be written: %v", err)
 	}
 }

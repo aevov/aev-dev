@@ -81,7 +81,10 @@ func (qe *QueryEngine) executeTimeSeriesQuery(ctx context.Context, req *QueryReq
 
 		value, err := qe.queryMetricForTimeRange(ctx, req.Metric, req.Category, bucketStart, bucketEnd, req.Aggregation, req.Filters)
 		if err != nil {
-			continue
+			// A bucket whose read failed is returned rather than skipped: skipping it
+			// published a series with a hole in it and no indication that the hole was
+			// a failed read.
+			return nil, fmt.Errorf("time series bucket %s: %w", bucketStart.Format(time.RFC3339), err)
 		}
 
 		timeSeries.DataPoints = append(timeSeries.DataPoints, TimeSeriesDataPoint{
@@ -199,7 +202,10 @@ func (qe *QueryEngine) QueryNodePerformance(ctx context.Context, nodeID string, 
 
 		timeSeries, err := qe.executeTimeSeriesQuery(ctx, req)
 		if err != nil {
-			continue
+			// A metric whose read failed is returned rather than dropped from the
+			// map: dropping it published a trend set with no indication that a
+			// series went unread.
+			return nil, fmt.Errorf("query %s: %w", metric, err)
 		}
 
 		result[metric] = timeSeries
@@ -240,7 +246,10 @@ func (qe *QueryEngine) QuerySystemTrends(ctx context.Context, startTime, endTime
 
 		timeSeries, err := qe.executeTimeSeriesQuery(ctx, req)
 		if err != nil {
-			continue
+			// A metric whose read failed is returned rather than dropped from the
+			// map: dropping it published a trend set with no indication that a
+			// series went unread.
+			return nil, fmt.Errorf("query %s: %w", metric, err)
 		}
 
 		result[metric] = timeSeries
@@ -290,7 +299,10 @@ func (qe *QueryEngine) QueryComparison(ctx context.Context, metric string, categ
 
 		value, err := qe.executeSingleValueQuery(ctx, req)
 		if err != nil {
-			continue
+			// An entity whose read failed is returned rather than left out of the
+			// map: leaving it out published a comparison with a missing entity and
+			// no indication that the read failed.
+			return nil, fmt.Errorf("comparison %s: %w", entity, err)
 		}
 
 		if floatValue, ok := value.(float64); ok {
