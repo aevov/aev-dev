@@ -740,3 +740,206 @@ Removing the `UseVoting` wiring in `main.go` and the `validatorstore` wiring
 returns the node to producing blocks with no votes, and an empty registry
 leaves every vote path inert. The keystore files can be deleted and the node
 runs without them; a validator whose file is gone simply casts no vote.
+
+## 15. Reward runtime against the published schema (2026-12-18, owner-approved)
+
+Section 14 closed by naming the reward-runtime schema defect as not in that
+phase. The owner took it up: "continue", then "go with the distributor/
+calculator rewrite" after this lane recommended it, then "go ahead" on the plan
+that follows. Two commits, both pushed to https://github.com/aevov/aev-dev
+main: `af816040006680346d20157fb432a6654896c53d` ("Add the base-unit columns
+reward_distributions was missing") and
+`e36fa4b302095a9adc528b0e4f2a8e8a767cdd66` ("Read the reward runtime against
+the schema the node publishes").
+
+### The defect, measured before the fix
+
+Three separate breaks, each read against the live database and not inferred.
+
+The calculator read a collection named `network_nodes`. No migration ever
+created it; the registry collection is `neurosymbolic_nodes`, published by
+`1700000000_initial_collections.go:261`. PocketBase's `FindFirstRecordByFilter`
+resolves the filter against the collection schema before any SQL runs, so a
+name the database does not hold returns `invalid or empty filter expression`.
+Every calculation came back `eligible: false` with a reason naming a collection
+that does not exist, and the characterization test in `internal/rewards`
+recorded that read before any code changed.
+
+The distributor keyed rewards on `reward_id`. That is not a column of
+`reward_distributions`. `Record.Set` stores any key, but `ColumnValueMap`
+(`models/record.go:491-512`) exports only schema fields, so a key outside the
+schema is dropped on write with no validation and `Dao.SaveRecord`
+(`daos/record.go:586-610`) never checks a base collection. The row was written
+and then could not be found by the id the response carried.
+
+`reward_distributions` held neither the base-unit columns the runtime writes
+nor the status the pending reads select on. A row written with `node_id`,
+`amount`, `base_amount`, `bonus_amount`, `multiplier`, `currency`,
+`calculated_at`, `distributed_at` and `transaction_id` kept none of them.
+
+### What the code adds
+
+`migrations/1700000010_reward_distributions_base_units.go` adds those nine
+fields when `GetFieldByName` returns nil, widens the `reward_type` select to
+the union of the six values the published schema holds and the five the runtime
+writes, and calls `SaveCollection`. Down removes the nine fields by id and
+restores the six values. Additive rather than a rename or a drop because
+`amount_aev` and `recipient_node` stay in the published schema, and a
+`DROP COLUMN` on a relation column can fail when an index references it, which
+would stop the deploy. No row is converted: `ConvertAmountsToBaseUnits` in
+`internal/rewards/amount.go` already multiplies the amount columns, and rows
+written after that migration hold base units.
+
+`internal/rewards/calculator.go` reads the registry row once and carries both
+readings the calculation needs. A node with no row is a refusal that names the
+missing row, `no network registry node <id>: sql: no rows in result set`, not a
+node invented at a default reputation. Status must be `online`; a refusal names
+both the status the row holds and the status the rule wants, so a refusal that
+covers every node cannot read as one that names a single status. Stakes are read
+with `unstaked_at = '' && slashed = false`, because `SlashStake` reduces the
+amount and leaves `UnstakedAt` nil, so the unstaked filter alone would pay a
+rate on an amount that was taken. `getLastReward` sorts `-calculated_at`, which
+is what makes "most recent" a reading rather than whichever row the database
+hands back first. Writes use `distribution_id` as the key and `status` pending,
+with the factors in `metadata`. `getNodeReputation` and `isNodeSuspended` are
+gone.
+
+`internal/rewards/distributor.go` keys every read and write on
+`distribution_id`, drives state from the `status` column with `distributed_at`
+as the timestamp, and reads history on `node_id` plus the `distributed_at`
+range sorted `-distributed_at`. A reward whose amount is not positive is
+refused. A credit that lands and a row that cannot be marked counts as a
+failure and reports the money already moved, because a later distribution would
+credit the wallet a second time.
+
+`internal/rewards/record.go` holds the helpers both files share. `dbTime`
+formats UTC RFC3339 because the date column stores text and every read orders
+or ranges on that string, so a stored value and a comparison value must share
+layout and offset; a local-offset stored value would sort against a differently
+offset comparison. `recordToReward` decodes a row and `rewardMetadataJSON`
+marshals the factors and the request metadata.
+
+The published API JSON is unchanged: `Reward` carries no `Status` field, and
+`recipient_node` and `amount_aev` are not written, with `amount_aev` pinned at 0
+by an assertion in two tests so the redundancy is graded rather than described.
+
+### Tests
+
+`internal/rewards/rewards_test.go` is in package `rewards_test` because
+`migrations/1700000005_base_units.go` imports `internal/rewards`, so an internal
+test package would close an import cycle. Twelve tests cover the migration's
+columns and the widened select list, a calculation for an online node at
+reputation 80 with and without a stake, a slashed stake earning no bonus, a
+refusal that names a non-online status, a cooldown measured against the most
+recent row, a distribution that credits the wallet and marks the row, a
+distribution that refuses a non-positive amount, and a distribution with nothing
+pending. `internal/server/rewards_routes_test.go` registers the four reward
+routes under `tokenGate()` and reads 401 without a token, then calculate,
+distribute, a second distribute counting nothing, and a public history read.
+
+The full suite is green under `-race`: `go test -race ./...` returns rc 0 with 13
+packages `ok`, recorded in `build/reward-fix/deploy-race-full.log`.
+
+Five mutation reads, each recorded in `build/reward-fix/mutation-reads.sh` with
+the digest of the file before and after and the restore verified by digest. Each
+produces an assertion failure and not a compile error: the registry collection
+name (`TestCalculateRewardsARegisteredNode` fails reading "no network registry
+node"), the slashed filter (`TestSlashedStakeAddsNoBonus` fails reading 15750000
+where 15000000 is required), the cooldown sort
+(`TestCooldownReadsTheMostRecentReward` fails allowing a calculation inside the
+window), an uncounted distribution failure
+(`TestDistributeRefusesANonPositiveAmount` fails reading failed = 0), and a mark
+that writes no status (`TestDistributeCreditsTheWalletAndMarksTheRow` fails
+reading status "pending").
+
+The plan's fourth mutation, "ignore the mark error", is not gradeable: no test
+can make `markDistributed` fail without a fault-injection seam, and adding one
+would be more machinery than the gap warrants. It is recorded here as a known
+gap rather than dropped silently.
+
+### Live deploy and verification
+
+`fly deploy -c fly.aevqoin.toml --remote-only` from the `e36fa4b` tree: image
+`deployment-01MA51WRTTEQFC5P2REVHQ7J7T`, machine `784e2930f11668` reached
+started state and smoke checks passed. The chain carried across the redeploy:
+the tip read 1718 with finalized 1712 at 17:10:29Z and 2026 with finalized 2020
+at 17:41:17Z, and the validator rows written at 15:50:13Z plus the wallet's
+`last_updated` of 15:50:13.609Z were still present after it.
+
+The reads ran inside the machine, because the image carries busybox wget only.
+`fly ssh console -C` splits its command on whitespace and execs without a shell,
+so `;`, `|` and `>` arrive as literal arguments; the scripts were pushed as
+`sh -c "echo <base64> | base64 -d > /tmp/<name>.sh"` and read back by digest
+(`6ceecdd475b049820a4bd2b5161cf1080f4573673e4f4db2ccf7edc431116e10` for
+`live-reward-check.sh`, `e89259bc5865d04d56ec273f5a1802dc30b745cd1ff893790815498845e2aa21`
+for `live-money-check.sh`). The API token was read from the machine environment
+inside the script, so no command line in any transcript carries its value.
+
+Reads, in order, all against node
+`val_bfecb5e41878dd9a4afaac1a0fb58e48` and wallet
+`AEVac1c4894378672674df1caacb94c8e3d11c9cd79`:
+
+- Control, a node with no registry row: `eligible` false with the reason
+  "no network registry node node-live-check-absent: sql: no rows in result set".
+- Control, `POST /rewards/calculate` with no token: refused, the request never
+  reaching the handler.
+- `POST /rewards/calculate` with type `validation`: `eligible` true,
+  `reward_eac3773b85b8cdf7`, `base_amount` 10000000, `bonus_amount` 100000,
+  `amount` 10100000, `multiplier` 1, factors reputation 1 and stake_bonus 0.01.
+  The rates follow from the state: reputation 50 sits in the 40-79 band, and the
+  node holds one unslashed stake of 100000000 base units, which reaches the
+  minimum stake and earns `(100/1000) * 0.1`.
+- `POST /rewards/distribute` on that id: `total_rewards` 1,
+  `successful_rewards` 1, `failed_rewards` 0, `total_amount` 10100000, and one
+  confirmed transaction `tx_3c009f4989f9df0f` with hash
+  `2296fda7a70d67b96098560a660e0f2d785562a4193b80a415718a5c9d42e130`.
+- Wallet balance 200000000 before and 210100000 after, `available_balance`
+  100000000 before and 110100000 after, so the credit is exactly the amount the
+  distribution reported.
+- The same id distributed again: `total_rewards` 0, `successful_rewards` 0,
+  `total_amount` 0 and an empty `transactions` array. The row left pending, so
+  the credit cannot be repeated.
+- `GET /rewards/history/<node>`: `reward_count` 1, `total_rewards` 10100000,
+  `rewards_by_type` `{"validation":10100000}`, and `last_reward` carrying
+  `transaction_id` `tx_3c009f4989f9df0f`.
+
+The run leaves one distributed reward row, one confirmed transaction and a
+wallet credited 10100000 base units on the live node. That is a state change on
+`aevqoin-node`, which is this lane's machine, and not on the door.
+
+Money check: the pattern
+`price|usd|dollar|worth|exchange|value per|rate per` and a bracketed dollar sign
+fired on 3 of 3 control lines and on 0 of a negative control line, and matched 0
+of the wallet page, the tip, the validator set, the node list, the balance read,
+the reward history read and the stake read. The explorer page matched the same 2
+lines section 14 recorded, both statements that no price per AQ is shown. The
+dollar sign is written as `[$]` because an earlier read of the same check used
+`\$` inside nested quotes, which reached grep as an end-of-line anchor.
+
+`factors.stake_bonus` prints as `0.010000000000000002` in the JSON. That is the
+float64 representation of the rate; the stored amounts are integers, because
+`ScaleRound` rounds each application to the nearest base unit.
+
+### Known bounds
+
+`internal/analytics/collector.go` reads `network_nodes` at :156 and :537 and
+stays broken. It is outside this unit and was recorded, not fixed. Its reward
+total starts working once the columns exist, but its node reads still name a
+collection the database does not hold.
+
+`GET /api/aevovop/network/nodes` with no `filter` parameter returns 400, because
+the handler passes the empty string to `FindRecordsByFilter` and the DAO refuses
+an empty filter expression. Pre-existing and outside this unit; the reads above
+pass a non-empty filter.
+
+The mark-failure path has no test, for the reason recorded under Tests.
+
+Vote-driven finality, multi-machine federation, on-demand block reads and a
+stake-weighted reputation curve remain the bounds section 14 records.
+
+### Rollback
+
+The migration is additive and its Down removes the nine fields and restores the
+six `reward_type` values. The runtime before the rewrite is recoverable from the
+parent of `af81604`. A rollback leaves the one distributed row and the one
+confirmed transaction in the database; they are rows, not schema.
