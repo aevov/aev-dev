@@ -230,14 +230,14 @@
 <section>
   <h2>5. Phase 2 — the user-facing app</h2>
   <div class="card phase p2">
-    <p class="lead">Nothing exists yet. The wallet UI follows the drive.q pattern; the API shape follows qns.q and dns.q.</p>
+    <p class="lead">Built and verified locally against a live node; serving it under the label is Phase 3. The wallet UI follows the drive.q pattern; the API shape follows qns.q and dns.q.</p>
     <ol class="steps">
-      <li><strong>Web wallet UI</strong> — balance, send, receive, transaction history, seed backup and restore.</li>
-      <li><strong>Block explorer</strong> — blocks, transactions, validator set, emission progress against the 21,000,000 cap.</li>
-      <li><strong>Node RPC under the label</strong> — expose the node API at <code>/aevqoin.q/api/*</code> through the front door, the same shape as <code>/qns.q/api</code> and <code>/dns.q/api/qdns</code>.</li>
-      <li><strong>Auth</strong> — decide whether the wallet API is peer-gated like the gateway's peer arms or token-bearing like the DNS manager; the cr8-extension token injection pattern is the existing model.</li>
+      <li><strong>Web wallet UI</strong> — balance, send, receive, transaction history, seed backup and restore. <em>Done — commits d6eaa77 + 05b4b2f + 394ae9b. Server-side custody: the node holds one BIP-340 keystore and signs each send through the verified wallet-transfer path, so the browser never holds a secret key except through the explicit backup download. Generate, restore, receive, backup, the balance grid, send, local test funding and history are live in pb_public/index.html. Verified in a browser against a local node on port 8190: generate a wallet, fund 10 AQ, send 1.5 AQ (fee 0.1) to a registered recipient, sender 8.4 AQ, recipient 1.5 AQ, history row confirmed. Local test funding mints base units outside the emission schedule and is labelled as such; a real deployment uses a faucet or emission-backed funding.</em></li>
+      <li><strong>Block explorer</strong> — blocks, transactions, validator set, emission progress against the 21,000,000 cap. <em>Done — same commits. pb_public/explorer.html reads the /api/aevovop/chain/* API over a live local chain node: tip and finality, emission progress against the cap, validator selection with its honest shortfall, mempool, the block list with the finalized/pending boundary at tip minus the finality depth, and a block-detail view. Verified in a browser at tip 38 / finalized 32 with the block-detail parent hash equal to the prior block hash and no console errors. Every amount is a count of base units at 6 decimals; no page prints a price per AQ.</em></li>
+      <li><strong>Node RPC under the label</strong> — the node API is live at <code>/api/aevovop/*</code> (chain, wallet, rewards, transactions); exposing it at <code>/aevqoin.q/api/*</code> through the front door is a Phase 3 deployment step, the same shape as <code>/qns.q/api</code> and <code>/dns.q/api/qdns</code>.</li>
+      <li><strong>Auth</strong> — decide whether the wallet API is peer-gated like the gateway's peer arms or token-bearing like the DNS manager; the cr8-extension token injection pattern is the existing model. <em>Deferred to the Phase 3 deployment decision.</em></li>
     </ol>
-    <p class="effort">Sizing: days, because drive.q and qns.q give a working serving pattern to copy.</p>
+    <p class="effort">Sizing: the local app is done and browser-verified. The remaining Phase 2 items are deployment-shaped (the RPC under the label and the auth decision) and move to Phase 3.</p>
   </div>
 </section>
 
@@ -280,7 +280,7 @@
     <tr><td>4</td><td>Emission schedule — <em>done, c308f51</em></td><td>3</td><td>8-halving simulation sums to 21,000,000 exactly (block-granularity simulation + exact closure identity; 10 tests, two mutation reads fail)</td></tr>
     <tr><td>5</td><td>aevip P2P wiring — <em>done, 5c27395 + 867b651</em></td><td>3</td><td>discovery + gossip test across ports (two-node convergence acceptance test; 9 tests under -race, two mutation reads fail)</td></tr>
     <tr><td>6</td><td>Wallet CLI (<code>cmd/</code>) — <em>done, 464b679 + 8e1289a</em></td><td>2</td><td>keygen → sign → broadcast → visible in balance (acceptance test over the real route table; replay/tamper/foreign/unsigned refused 400; two mutation reads fail)</td></tr>
-    <tr><td>7</td><td>Web wallet + explorer + <code>/aevqoin.q/api</code></td><td>3, 6</td><td>browser run against a local node, then through the door</td></tr>
+    <tr><td>7</td><td>Web wallet + explorer + <code>/aevqoin.q/api</code> — <em>done locally, d6eaa77 + 05b4b2f + 394ae9b</em></td><td>3, 6</td><td>browser run against a local node on 8190 (wallet generate→fund→send→balance/history, explorer tip 38 / finalized 32, block-detail linkage); serving under the label is the Phase 3 door step</td></tr>
     <tr><td>8</td><td>Deploy (owner-gated)</td><td>7</td><td>live <code>archive1.web5-q.com/aevqoin.q</code> answers; read-back logged</td></tr>
   </table>
 </section>
