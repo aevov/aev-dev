@@ -59,61 +59,98 @@ step 5 deployed. Locally, the closest check is that the image answers on
 `[::]`: run with `-p 18190:8090` (IPv4 host mapping) — it answers, proving
 the dual-stack bind.
 
-## 4. Stage the gateway block (read-only until approved)
+## 4. The gateway block (applied 2026-12-18T01:21:59Z)
 
-The door block for `/aevqoin.q` goes in the gateway Caddyfile
-(`Caddyfile.frontdoor`, ahead of the other archive1 handles, in the position
-the drive.q block occupies at :532 of `Caddyfile.candidate-labels`):
+The door block for `/aevqoin.q` was applied to the live Caddyfile on the
+cr8-node3 machine (`/etc/caddy/Caddyfile`), in the position right after the
+drive.q block. The applied form:
 
 ```
-# ---- the AevQoin node: /aevqoin.q/<anything> on archive1.web5-q.com, over 6PN ----
-@host_archive1_aevqoin_node {
-    host archive1.web5-q.com
-    path_regexp aevqoin_node_label ^/aevqoin\.q(/|$)
-}
-handle_path @host_archive1_aevqoin_node {
-    header X-Q3-Orbital "q3-arch-01"
-    header X-Q3-Aevqoin "aevqoin-node:8090"
-    reverse_proxy http://aevqoin-node.internal:8090
-}
+	@host_archive1_aevqoin_bare {
+		host archive1.web5-q.com
+		path /aevqoin.q
+	}
+	handle @host_archive1_aevqoin_bare {
+		header Location "/aevqoin.q/"
+		respond "" 308
+	}
+	@host_archive1_aevqoin_node {
+		host archive1.web5-q.com
+		path_regexp aevqoin_node_label ^/aevqoin\.q(/|$)
+	}
+	handle @host_archive1_aevqoin_node {
+		uri strip_prefix /aevqoin.q
+		header X-Q3-Orbital "q3-arch-01"
+		header X-Q3-Aevqoin "aevqoin-node:8090"
+		reverse_proxy http://aevqoin-node.internal:8090
+	}
 ```
+
+Two differences from the first draft, both measured:
+
+- `handle_path @host_archive1_aevqoin_node` was rejected by `caddy adapt`
+  ("path matcher must begin with '/', got @host_archive1_aevqoin_node"):
+  `handle_path` takes a literal path matcher, which would drop the host
+  scoping every other label block carries. The applied form uses `handle`
+  with `uri strip_prefix` inside, keeping the host matcher.
+- A bare `/aevqoin.q` ask is redirected 308 to `/aevqoin.q/` first, so the
+  strip block always sees a path with a tail.
 
 Difference from the drive.q block, and why: drive.q uses `handle` with no
 strip because the Next app is compiled with basePath /drive.q and expects the
 label in the path. The AevQoin node serves pb_public and its API at root
-paths, so the prefix is stripped here with `handle_path` — the app then sees
-`/`, `/explorer.html` and `/api/aevovop/...` exactly as it does locally. No
-app-side base-path baking is needed.
+paths, so the prefix is stripped at the door — the app then sees `/`,
+`/explorer.html` and `/api/aevovop/...` exactly as it does locally. No
+app-side base-path baking is needed, but the frontend must use relative URLs
+(see the 6f2b812 fix below): root-relative references resolve against the
+origin root, so behind a prefix the browser never sends the label.
 
-## 5. OWNER GATE — create the Fly app
+Apply mechanism (digest-guarded, same pattern as the drive.q application):
+fetch the running file, verify its digest, back it up, splice the block with
+awk after the drive.q handle's closing brace, require the spliced digest to
+equal the locally `caddy adapt`-validated candidate, write, verify, update
+`/etc/caddy/CADDYFILE_SHA256`, restart the door caddy from `/var/lib/cr8/door.pid`.
+Running digest 012f5889ff49... → written cac7aea4fa23...; backup
+`/etc/caddy/Caddyfile.bak-aevqoin-2026-12-18T01:21:59Z` (64,730 B); door pid
+26184 → 30993.
+
+## 5. DONE (owner-approved 2026-12-18) — create the Fly app
 
 ```sh
-fly apps create aevqoin-node --org <org>
+fly apps create aevqoin-node
 ```
 
-First write to the Fly organization. Needs the owner's go-ahead.
+Created under the personal org (Jesse Afolabi).
 
-## 6. OWNER GATE — deploy
+## 6. DONE (owner-approved 2026-12-18) — deploy
 
 ```sh
 cd aev-dev
-fly deploy -c fly.aevqoin.toml
+fly deploy -c fly.aevqoin.toml --remote-only
 ```
 
+Deployed 2026-12-18T01:14Z, machine 286565d4a460e8 (iad). Fly created two
+machines for HA; scaled to one (`fly scale count 1 --yes`) because the node
+is stateful — each machine holds its own SQLite `pb_data` and the P2P
+listeners are loopback-bound, so two machines would be two divergent chains
+behind a round-robin proxy. Redeployed 2026-12-18T01:34Z with the
+relative-URL frontend fix (6f2b812); image
+`aevqoin-node:deployment-01MA3CF0BQM4XNHPAHM51ZEKP3`.
+
 State note: `pb_data` lives on the machine's filesystem, which is ephemeral
-across redeploy and machine replacement. For a durable chain state, attach a
-volume before the first production deploy and mount it at `/app/pb_data`
-(`fly volumes create aevqoin_data --size 1 -a aevqoin-node`, then a
-`[[mounts]]` entry in fly.aevqoin.toml). A genesis-only node with a fresh
-wallet database is also a valid first deploy; the choice is the owner's.
+across redeploy and machine replacement (confirmed: the 01:34Z redeploy reset
+the chain to genesis and removed the wallet created before it). For durable
+chain state, attach a volume (`fly volumes create aevqoin_data --size 1 -a
+aevqoin-node`, then a `[[mounts]]` entry at `/app/pb_data`). A genesis-only
+node with a fresh wallet database is the current deploy; the choice to add a
+volume is the owner's.
 
-## 7. OWNER GATE — register the label
+## 7. DONE (2026-12-18T01:21:59Z) — register the label
 
-Apply the step-4 block to the live gateway Caddyfile and reload. This is a
-write to the shared front door; it affects every label on archive1.web5-q.com
-if the block is misplaced, so it lands with the owner watching the reload.
+The step-4 block is applied to the live door config; see the apply mechanism
+and digests there.
 
-## 8. Verify through the door
+## 8. DONE (2026-12-18T01:3xZ) — verify through the door
 
 ```sh
 curl -s https://archive1.web5-q.com/aevqoin.q/api/health
@@ -122,13 +159,30 @@ curl -s -o /dev/null -w '%{http_code}\n' https://archive1.web5-q.com/aevqoin.q/e
 curl -s https://archive1.web5-q.com/aevqoin.q/api/aevovop/chain/tip
 ```
 
-Then open the wallet and explorer in a browser at those URLs. Money check:
-the pages print counts of base units and AQ and emission progress against the
-21,000,000 AQ cap — never a price per AQ. Capability claim: prototype depth,
-not network.
+Measured: bare `/aevqoin.q` 308 → `/aevqoin.q/` 200 (wallet page, 10,396 B);
+`/aevqoin.q/explorer.html` 200; `/aevqoin.q/assets/style.css` 200;
+`/aevqoin.q/api/health` 200 with `x-q3-aevqoin: aevqoin-node:8090` and
+`x-q3-orbital: q3-arch-01`; chain tip rising (height 152 minutes after first
+deploy, 30 after the redeploy). Browser run through the door: wallet
+generated (AEV4ab1585e48f168eec76b9c0a2470f6df65e2be16), funded 10 AQ through
+the UI, AVAILABLE and TOTAL rendered 10.000000; explorer rendered tip 30 /
+finalized 24 with the boundary at tip − 6; zero console errors beyond the
+expected no-wallet 404 on a fresh node. `/drive.q/` probed unchanged (308,
+the app's own canonical redirect). Money check: the pages print counts of
+base units and AQ and emission progress against the 21,000,000 AQ cap —
+never a price per AQ. Capability claim: prototype depth, not network.
 
-Rollback: `fly releases undo -a aevqoin-node` reverts the app; removing the
-gateway block and reloading reverts the label.
+Frontend fix required by this verification (6f2b812): the pages referenced
+`/assets/...`, `/api/aevovop` and `/explorer.html` root-relative; behind the
+prefix the browser resolved them against the origin root and the wallet page
+rendered with an empty main. All references are now relative
+(`assets/...`, `api/aevovop`, `index.html`, `explorer.html`), which resolves
+against the page directory and works both at the root (local node) and under
+the prefix.
+
+Rollback: `fly releases undo -a aevqoin-node` reverts the app; restoring
+`/etc/caddy/Caddyfile.bak-aevqoin-2026-12-18T01:21:59Z` and restarting the
+door reverts the label.
 
 ## 9. GitHub publish (separate owner gate)
 
