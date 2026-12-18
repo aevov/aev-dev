@@ -16,6 +16,7 @@ type Chain struct {
 	genesisTime time.Time
 	tip         *Block
 	byHeight    map[int64]*Block
+	byHash      map[[32]byte]int64
 	store       BlockStore
 }
 
@@ -32,6 +33,7 @@ func NewChain(genesisTime time.Time) (*Chain, error) {
 		genesisTime: genesisTime,
 		tip:         genesis,
 		byHeight:    map[int64]*Block{0: genesis},
+		byHash:      map[[32]byte]int64{genesis.Hash: 0},
 	}, nil
 }
 
@@ -46,6 +48,7 @@ func NewChainWithConfig(genesisTime time.Time, config ChainConfig) (*Chain, erro
 		genesisTime: genesisTime,
 		tip:         genesis,
 		byHeight:    map[int64]*Block{0: genesis},
+		byHash:      map[[32]byte]int64{genesis.Hash: 0},
 	}, nil
 }
 
@@ -56,6 +59,14 @@ func (c *Chain) Tip() *Block { return c.tip }
 func (c *Chain) Get(height int64) (*Block, bool) {
 	b, ok := c.byHeight[height]
 	return b, ok
+}
+
+// HeightOf returns the height of the canonical block with a hash. A vote
+// names the block it decides on by hash, so the node reads the height from here
+// before attaching it.
+func (c *Chain) HeightOf(hash [32]byte) (int64, bool) {
+	h, ok := c.byHash[hash]
+	return h, ok
 }
 
 // Append adds a block to the canonical chain. It refuses a block whose
@@ -85,7 +96,68 @@ func (c *Chain) Append(b *Block) error {
 	}
 	c.tip = b
 	c.byHeight[b.Height] = b
+	c.byHash[b.Hash] = b.Height
 	return nil
+}
+
+// AddVotes attaches verified votes to the block at a height and reports how
+// many were newly attached. A vote whose BIP-340 signature does not verify over
+// that block's hash refuses the whole call: an unauthenticated vote never joins
+// a block. A vote from a validator that already voted on this block is skipped,
+// so the first authenticated vote stands and a relayed duplicate changes
+// nothing. Votes are not part of the block digest, so attaching them leaves the
+// block hash unchanged. When a store is attached the votes are persisted first:
+// a failed write refuses the attachment and leaves the memory chain untouched,
+// the write-ahead rule Append follows.
+//
+// The chain entry is replaced by a copy carrying the votes rather than mutated,
+// so a reader that already holds the block pointer keeps an immutable value.
+// Callers hold the node's chain lock, as every chain access does.
+func (c *Chain) AddVotes(height int64, votes []BlockVote) (int, error) {
+	block, ok := c.byHeight[height]
+	if !ok {
+		return 0, fmt.Errorf("no block at height %d", height)
+	}
+	if len(votes) == 0 {
+		return 0, nil
+	}
+
+	have := make(map[string]bool, len(block.Votes))
+	for _, v := range block.Votes {
+		have[v.ValidatorID] = true
+	}
+
+	accepted := make([]BlockVote, 0, len(votes))
+	for _, v := range votes {
+		if have[v.ValidatorID] {
+			continue
+		}
+		if err := VerifyVote(block.Hash, v); err != nil {
+			return 0, fmt.Errorf("vote from %s on the block at height %d: %w", v.ValidatorID, height, err)
+		}
+		have[v.ValidatorID] = true
+		accepted = append(accepted, v)
+	}
+	if len(accepted) == 0 {
+		return 0, nil
+	}
+
+	updated := *block
+	updated.Votes = make([]BlockVote, 0, len(block.Votes)+len(accepted))
+	updated.Votes = append(updated.Votes, block.Votes...)
+	updated.Votes = append(updated.Votes, accepted...)
+
+	if c.store != nil {
+		if err := c.store.UpdateVotes(&updated); err != nil {
+			return 0, fmt.Errorf("persisting votes at height %d: %w", height, err)
+		}
+	}
+
+	c.byHeight[height] = &updated
+	if c.tip == block {
+		c.tip = &updated
+	}
+	return len(accepted), nil
 }
 
 // FinalizedHeight returns the highest height that is final: the tip minus

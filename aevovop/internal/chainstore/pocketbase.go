@@ -70,6 +70,33 @@ func (s *PocketBaseStore) Append(b *chain.Block) error {
 	return nil
 }
 
+// UpdateVotes rewrites the stored block row with a new vote set. The row at the
+// block's height must already exist and its stored hash must still match the
+// block: votes are not part of the block digest, so the hash column is unchanged
+// by this write, and a row that disagrees with the block is refused rather than
+// overwritten. A missing height is refused, never inserted.
+func (s *PocketBaseStore) UpdateVotes(b *chain.Block) error {
+	record, err := s.app.Dao().FindFirstRecordByFilter(
+		CollectionName, "height = {:height}",
+		map[string]interface{}{"height": b.Height})
+	if err != nil || record == nil {
+		return fmt.Errorf("no stored block at height %d to update votes on", b.Height)
+	}
+	if got := record.GetString("hash"); got != hex.EncodeToString(b.Hash[:]) {
+		return fmt.Errorf("stored hash at height %d is %s, block hash is %s", b.Height, got, hex.EncodeToString(b.Hash[:]))
+	}
+
+	raw, err := json.Marshal(b)
+	if err != nil {
+		return fmt.Errorf("encoding block at height %d: %w", b.Height, err)
+	}
+	record.Set("block", string(raw))
+	if err := s.app.Dao().SaveRecord(record); err != nil {
+		return fmt.Errorf("storing votes at height %d: %w", b.Height, err)
+	}
+	return nil
+}
+
 // LoadAll returns every stored block ordered by height ascending. A row
 // whose stored JSON does not decode, or whose decoded height disagrees with
 // its indexed column, is refused rather than silently skipped: a store that

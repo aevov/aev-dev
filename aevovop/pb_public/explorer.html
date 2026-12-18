@@ -52,12 +52,17 @@
   <section class="card">
     <h2><span class="dot amber"></span> Validator selection</h2>
     <div class="grid">
-      <div class="stat"><div class="label">Eligible nodes</div><div class="value teal" id="val-count">—</div></div>
+      <div class="stat"><div class="label">Eligible validators</div><div class="value teal" id="val-count">—</div></div>
+      <div class="stat"><div class="label">Registered</div><div class="value" id="val-registered">—</div></div>
       <div class="stat"><div class="label">Min / max validators</div><div class="value" id="val-bounds">—</div></div>
       <div class="stat"><div class="label">Min reputation</div><div class="value amber" id="val-rep">—</div></div>
+      <div class="stat"><div class="label">Quorum (approvals)</div><div class="value violet" id="val-quorum">—</div></div>
       <div class="stat"><div class="label">Selected</div><div class="value violet" id="val-selected">—</div></div>
     </div>
-    <p class="dim small" style="margin-top:0.6rem" id="val-note">A solo local node holds a single standing, so selection reports the shortfall honestly rather than inventing validators.</p>
+    <div id="val-wrap" style="display:none;margin-top:0.8rem">
+      <table><thead><tr><th>Validator</th><th class="num">Stake (AQ)</th><th class="num">Reputation</th><th>Status</th><th>Eligibility</th></tr></thead><tbody id="val-body"></tbody></table>
+    </div>
+    <p class="dim small" style="margin-top:0.6rem" id="val-note">A node with no registered validator set reports its own standing, so selection names the shortfall honestly rather than inventing validators.</p>
   </section>
 
   <!-- Mempool -->
@@ -84,7 +89,7 @@
       <button class="ghost" id="blk-refresh">Refresh</button>
       <button class="ghost" id="blk-auto">Auto: off</button>
     </div>
-    <table><thead><tr><th class="num">Height</th><th>Hash</th><th>Time</th><th>Producer</th><th class="num">Tx</th><th class="num">Subsidy (AQ)</th><th>Status</th></tr></thead><tbody id="blk-body"><tr><td colspan="7" class="dim">Loading…</td></tr></tbody></table>
+    <table><thead><tr><th class="num">Height</th><th>Hash</th><th>Time</th><th>Producer</th><th class="num">Tx</th><th class="num">Subsidy (AQ)</th><th class="num">Approvals</th><th>Status</th></tr></thead><tbody id="blk-body"><tr><td colspan="8" class="dim">Loading…</td></tr></tbody></table>
   </section>
 
   <!-- Block detail -->
@@ -101,11 +106,18 @@
       <div><span class="label" style="text-transform:none;letter-spacing:0">Time</span><div class="mono" id="det-time">—</div></div>
       <div><span class="label" style="text-transform:none;letter-spacing:0">Contribution score</span><div class="mono" id="det-score">—</div></div>
       <div><span class="label" style="text-transform:none;letter-spacing:0">Subsidy (AQ)</span><div class="mono" id="det-subsidy">—</div></div>
+      <div><span class="label" style="text-transform:none;letter-spacing:0">Approvals</span><div class="mono" id="det-approvals">—</div></div>
+      <div><span class="label" style="text-transform:none;letter-spacing:0">Quorum</span><div class="mono" id="det-quorum">—</div></div>
     </div>
     <div style="margin-top:0.8rem">
       <span class="label">Transactions</span>
       <div class="mono small" id="det-txs">—</div>
     </div>
+    <div style="margin-top:0.8rem">
+      <span class="label">Validator votes</span>
+      <div class="mono small" id="det-votes">—</div>
+    </div>
+    <p class="dim small" style="margin-top:0.6rem">Finality is depth-based: a height is final once six blocks sit on it. Validator approvals are reported alongside it, not substituted for it.</p>
     <div class="row" style="margin-top:0.8rem">
       <button class="ghost" id="det-close">Close detail</button>
     </div>
@@ -169,14 +181,39 @@ async function loadEmission() {
 async function loadValidators() {
   try {
     const v = await getJSON("/chain/validators");
+    const rows = Array.isArray(v.validators) ? v.validators : [];
     el("val-count").textContent = fmtCount(v.eligible_count);
+    el("val-registered").textContent = fmtCount(v.validator_count != null ? v.validator_count : rows.length);
     el("val-bounds").textContent = v.min_validators + " / " + v.max_validators;
     el("val-rep").textContent = v.min_reputation;
+    el("val-quorum").textContent = v.quorum != null ? fmtCount(v.quorum) : "—";
     const sel = Array.isArray(v.selected) ? v.selected : [];
     el("val-selected").textContent = sel.length ? sel.length + " selected" : "none";
+
+    if (rows.length) {
+      el("val-wrap").style.display = "block";
+      el("val-body").innerHTML = rows.map(r =>
+        "<tr>" +
+        "<td class='mono small'>" + fmtHash(r.validator_id, 10, 6) + "</td>" +
+        "<td class='num'>" + esc(r.staked_aev != null ? r.staked_aev : fmtAEV(r.staked_base_units)) + "</td>" +
+        "<td class='num'>" + esc(String(r.reputation)) + "</td>" +
+        "<td>" + (r.online
+          ? "<span class='badge ok'>online</span>"
+          : "<span class='badge pend'>not online</span>") + "</td>" +
+        "<td class='small'>" + (r.eligible
+          ? "<span class='badge ok'>eligible</span>"
+          : "<span class='badge pend'>" + esc(r.reason || "not eligible") + "</span>") + "</td>" +
+        "</tr>").join("");
+    } else {
+      el("val-wrap").style.display = "none";
+    }
+
     el("val-note").textContent = v.note
       ? "Selection shortfall: " + v.note
-      : "Selected validator set: " + (sel.length ? sel.join(", ") : "empty");
+      : (rows.length
+        ? "Selected validator set: " + (sel.length ? sel.join(", ") : "empty") +
+          ". Quorum is the approvals a block needs: " + fmtCount(v.quorum) + "."
+        : "No validator is registered on this node, so selection reports this node's own standing and the shortfall honestly.");
   } catch (e) {
     showNotice("intro", "err", "Validator read failed: " + e.message);
   }
@@ -214,13 +251,14 @@ async function loadBlocks() {
     const r = await getJSON("/chain/blocks?limit=" + limit);
     const blocks = Array.isArray(r.blocks) ? r.blocks : [];
     if (!blocks.length) {
-      body.innerHTML = '<tr><td colspan="7" class="dim">No blocks yet.</td></tr>';
+      body.innerHTML = '<tr><td colspan="8" class="dim">No blocks yet.</td></tr>';
       return;
     }
     body.innerHTML = blocks.map(b => {
       const status = b.finalized
         ? "<span class='badge ok'>finalized</span>"
         : "<span class='badge pend'>pending</span>";
+      const approvals = fmtCount(b.approval_count) + (b.quorum ? " / " + fmtCount(b.quorum) : "");
       return "<tr data-height='" + b.height + "' class='blk-row' style='cursor:pointer'>" +
         "<td class='num'>" + b.height + "</td>" +
         "<td class='mono small'>" + fmtHash(b.hash, 10, 6) + "</td>" +
@@ -228,6 +266,7 @@ async function loadBlocks() {
         "<td class='mono small'>" + fmtHash(b.producer_address, 6, 4) + "</td>" +
         "<td class='num'>" + fmtCount(b.tx_count) + "</td>" +
         "<td class='num'>" + esc(b.subsidy_aev) + "</td>" +
+        "<td class='num small'>" + esc(approvals) + "</td>" +
         "<td>" + status + "</td>" +
         "</tr>";
     }).join("");
@@ -235,7 +274,7 @@ async function loadBlocks() {
       row.addEventListener("click", () => openDetail(row.getAttribute("data-height")));
     });
   } catch (e) {
-    body.innerHTML = '<tr><td colspan="7" class="dim">Blocks read failed: ' + esc(e.message) + "</td></tr>";
+    body.innerHTML = '<tr><td colspan="8" class="dim">Blocks read failed: ' + esc(e.message) + "</td></tr>";
   }
 }
 
@@ -253,8 +292,17 @@ async function openDetail(height) {
     el("det-time").textContent = fmtTime(b.timestamp);
     el("det-score").textContent = b.contribution_score;
     el("det-subsidy").textContent = b.subsidy_aev;
+    el("det-approvals").textContent = fmtCount(b.approval_count) +
+      (b.quorum ? " of " + fmtCount(b.quorum) : "");
+    el("det-quorum").textContent = !b.quorum
+      ? "no quorum rule on this node"
+      : (b.quorum_reached ? "reached" : "not reached");
     const txs = Array.isArray(b.tx_hashes) ? b.tx_hashes : [];
     el("det-txs").textContent = txs.length ? txs.join("\n") : "No transactions in this block.";
+    const votes = Array.isArray(b.votes) ? b.votes : [];
+    el("det-votes").textContent = votes.length
+      ? votes.map(v => v.validator_id + "  " + v.decision + (v.verified ? "  verified" : "  unverified")).join("\n")
+      : "No validator votes on this block.";
     el("blk-detail").scrollIntoView({ behavior: "smooth", block: "nearest" });
   } catch (e) {
     showNotice("intro", "err", "Block detail read failed: " + e.message);

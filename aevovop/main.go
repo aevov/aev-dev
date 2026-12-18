@@ -7,6 +7,8 @@ import (
 	"github.com/aevov/aevovop/internal/chainstore"
 	"github.com/aevov/aevovop/internal/p2p"
 	"github.com/aevov/aevovop/internal/server"
+	"github.com/aevov/aevovop/internal/validators"
+	"github.com/aevov/aevovop/internal/validatorstore"
 	_ "github.com/aevov/aevovop/migrations"
 	"github.com/labstack/echo/v5"
 	"github.com/pocketbase/pocketbase"
@@ -24,6 +26,14 @@ func main() {
 	chainService, chainErr := server.NewChainService()
 	if chainErr != nil {
 		log.Printf("aevqoin chain service unavailable: %v (explorer disabled)", chainErr)
+	}
+
+	// One keystore directory holds the validator voting keys and backs the
+	// registration endpoint. When it cannot be created the node neither votes nor
+	// registers, and both halves log the reason instead of failing startup.
+	validatorKeys, keysErr := validatorstore.StoreFromEnv()
+	if keysErr != nil {
+		log.Printf("aevqoin validator keystore unavailable: %v (node does not vote, registration disabled)", keysErr)
 	}
 
 	// Custom branding
@@ -69,10 +79,24 @@ func main() {
 			if err := chainService.UseChainStore(store); err != nil {
 				log.Printf("aevqoin chain persistence unavailable: %v (chain stays in-memory)", err)
 			}
+			// The validator set is read from the database and the voting keys
+			// from 0600 keystore files under the data directory. With no
+			// registered validator the node casts no vote and admits every
+			// producer, so this degrades to the pre-vote behavior. The same
+			// registry backs the explorer's validator read.
+			registry := validators.NewRegistry(app)
+			if validatorKeys == nil {
+				log.Print("aevqoin validator keystore missing: node does not vote")
+			} else if err := chainService.UseVoting(&p2p.Voting{
+				Registry: registry,
+				Keys:     validatorKeys,
+			}); err != nil {
+				log.Printf("aevqoin voting unavailable: %v (node does not vote)", err)
+			}
 			if err := chainService.Start(); err != nil {
 				log.Printf("aevqoin node did not start: %v (explorer reads genesis)", err)
 			}
-			return server.RegisterExplorerRoutes(e, chainService.Node())
+			return server.RegisterExplorerRoutes(e, chainService.Node(), registry)
 		})
 		app.OnTerminate().Add(func(e *core.TerminateEvent) error {
 			return chainService.Stop()
@@ -92,7 +116,7 @@ func main() {
 		chainNode = chainService.Node()
 	}
 	app.OnBeforeServe().Add(func(e *core.ServeEvent) error {
-		return server.RegisterCustomRoutes(app, e, chainNode)
+		return server.RegisterCustomRoutes(app, e, chainNode, validatorKeys)
 	})
 
 	// Start the application

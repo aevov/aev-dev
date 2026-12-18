@@ -9,6 +9,12 @@ type BlockStore interface {
 	// Append stores one block. An implementation must refuse a duplicate
 	// height, so a block is written once.
 	Append(b *Block) error
+	// UpdateVotes stores the vote set of an already stored block. The row at
+	// the block's height must exist, and the stored hash must still match the
+	// block's: votes are not part of the block digest, so rewriting the votes
+	// leaves the stored hash unchanged. An implementation refuses a missing row
+	// rather than inserting one.
+	UpdateVotes(b *Block) error
 	// LoadAll returns every stored block ordered by height ascending.
 	LoadAll() ([]*Block, error)
 }
@@ -66,12 +72,15 @@ func (c *Chain) rebuild(rows []*Block) error {
 		prev = b
 	}
 	byHeight := make(map[int64]*Block, len(rows))
+	byHash := make(map[[32]byte]int64, len(rows))
 	for _, b := range rows {
 		byHeight[b.Height] = b
+		byHash[b.Hash] = b.Height
 	}
 	c.genesisTime = rows[0].Timestamp
 	c.tip = rows[len(rows)-1]
 	c.byHeight = byHeight
+	c.byHash = byHash
 	return nil
 }
 
@@ -93,3 +102,10 @@ func validateHeader(b *Block) error {
 	}
 	return b.VerifyAllVotes()
 }
+
+// VerifyHeader runs the same self-checks Append applies to one block's own
+// fields, without reading or writing the chain. A node calls it before signing
+// a decision on a block it will not append, so a vote is only ever cast over a
+// hash the block itself proves: a stated hash that does not match the
+// recomputed one refuses.
+func VerifyHeader(b *Block) error { return validateHeader(b) }

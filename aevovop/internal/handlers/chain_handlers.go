@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"encoding/hex"
 	"net/http"
 	"strconv"
@@ -8,6 +9,7 @@ import (
 	"github.com/aevov/aevovop/internal/chain"
 	"github.com/aevov/aevovop/internal/emission"
 	"github.com/aevov/aevovop/internal/p2p"
+	"github.com/aevov/aevovop/internal/validators"
 	"github.com/labstack/echo/v5"
 	"github.com/pocketbase/pocketbase/apis"
 )
@@ -18,6 +20,10 @@ import (
 type ChainHandlers struct {
 	node *p2p.Node
 	cfg  chain.ChainConfig
+	// registry is the validator set. A nil registry means the node runs
+	// without one: the validator read reports the local node's own standing and
+	// a block reports its approvals against a quorum of zero.
+	registry *validators.Registry
 }
 
 // NewChainHandlers builds the explorer handlers over a started node.
@@ -25,24 +31,54 @@ func NewChainHandlers(node *p2p.Node) *ChainHandlers {
 	return &ChainHandlers{node: node, cfg: chain.DefaultConfig()}
 }
 
-// blockView is the JSON shape of one block for the explorer list and detail.
-type blockView struct {
-	Height            int64    `json:"height"`
-	Hash              string   `json:"hash"`
-	ParentHash        string   `json:"parent_hash"`
-	MerkleRoot        string   `json:"merkle_root"`
-	Timestamp         string   `json:"timestamp"`
-	ProducerAddress   string   `json:"producer_address"`
-	ContributionScore float64  `json:"contribution_score"`
-	TxCount           int      `json:"tx_count"`
-	TxHashes          []string `json:"tx_hashes"`
-	OduCoordinate     int      `json:"odu_coordinate"`
-	Finalized         bool     `json:"finalized"`
-	SubsidyBaseUnits  int64    `json:"subsidy_base_units"`
-	SubsidyAEV        string   `json:"subsidy_aev"`
+// UseRegistry attaches the validator set the eligibility rule reads.
+func (h *ChainHandlers) UseRegistry(r *validators.Registry) { h.registry = r }
+
+// voteView is one block vote as the explorer prints it: the identity, the
+// decision and the public key the signature is over, plus whether the
+// signature verifies against the block's own hash.
+type voteView struct {
+	ValidatorID string `json:"validator_id"`
+	Decision    string `json:"decision"`
+	PublicKey   string `json:"public_key"`
+	Verified    bool   `json:"verified"`
 }
 
-func (h *ChainHandlers) viewBlock(b *chain.Block) blockView {
+// blockView is the JSON shape of one block for the explorer list and detail.
+type blockView struct {
+	Height            int64      `json:"height"`
+	Hash              string     `json:"hash"`
+	ParentHash        string     `json:"parent_hash"`
+	MerkleRoot        string     `json:"merkle_root"`
+	Timestamp         string     `json:"timestamp"`
+	ProducerAddress   string     `json:"producer_address"`
+	ContributionScore float64    `json:"contribution_score"`
+	TxCount           int        `json:"tx_count"`
+	TxHashes          []string   `json:"tx_hashes"`
+	OduCoordinate     int        `json:"odu_coordinate"`
+	Finalized         bool       `json:"finalized"`
+	SubsidyBaseUnits  int64      `json:"subsidy_base_units"`
+	SubsidyAEV        string     `json:"subsidy_aev"`
+	Votes             []voteView `json:"votes"`
+	ApprovalCount     int        `json:"approval_count"`
+	Quorum            int        `json:"quorum"`
+	QuorumReached     bool       `json:"quorum_reached"`
+}
+
+// currentQuorum returns the approvals a block needs. With no registry attached
+// the answer is zero, which reads as "no quorum rule on this node".
+func (h *ChainHandlers) currentQuorum() int {
+	if h.registry == nil {
+		return 0
+	}
+	quorum, err := h.registry.Quorum(context.Background())
+	if err != nil {
+		return 0
+	}
+	return quorum
+}
+
+func (h *ChainHandlers) viewBlock(b *chain.Block, quorum int) blockView {
 	_, finalized := h.node.TipAndFinalized()
 	hashes := make([]string, 0, len(b.TxHashes))
 	for _, h := range b.TxHashes {
@@ -52,6 +88,17 @@ func (h *ChainHandlers) viewBlock(b *chain.Block) blockView {
 	if err != nil {
 		subsidy = 0
 	}
+
+	votes := make([]voteView, 0, len(b.Votes))
+	for _, v := range b.Votes {
+		votes = append(votes, voteView{
+			ValidatorID: v.ValidatorID,
+			Decision:    v.Decision,
+			PublicKey:   v.PublicKey,
+			Verified:    chain.VerifyVote(b.Hash, v) == nil,
+		})
+	}
+
 	return blockView{
 		Height:            b.Height,
 		Hash:              hex.EncodeToString(b.Hash[:]),
@@ -66,6 +113,10 @@ func (h *ChainHandlers) viewBlock(b *chain.Block) blockView {
 		Finalized:         b.Height <= finalized,
 		SubsidyBaseUnits:  subsidy,
 		SubsidyAEV:        formatAEV(subsidy),
+		Votes:             votes,
+		ApprovalCount:     b.ApprovalCount(),
+		Quorum:            quorum,
+		QuorumReached:     quorum > 0 && b.ApprovalCount() >= quorum,
 	}
 }
 
@@ -103,12 +154,13 @@ func (h *ChainHandlers) Blocks(c echo.Context) error {
 	}
 
 	blocks := make([]blockView, 0, end-start+1)
+	quorum := h.currentQuorum()
 	for height := end; height >= start; height-- {
 		b, ok := h.node.BlockAtHeight(height)
 		if !ok {
 			continue
 		}
-		blocks = append(blocks, h.viewBlock(b))
+		blocks = append(blocks, h.viewBlock(b, quorum))
 	}
 	return c.JSON(http.StatusOK, map[string]interface{}{
 		"tip_height": tipHeight,
@@ -117,7 +169,7 @@ func (h *ChainHandlers) Blocks(c echo.Context) error {
 	})
 }
 
-// BlockByHeight returns one block and its transactions.
+// BlockByHeight returns one block, its transactions and its validator votes.
 func (h *ChainHandlers) BlockByHeight(c echo.Context) error {
 	height, err := strconv.ParseInt(c.PathParam("height"), 10, 64)
 	if err != nil || height < 0 {
@@ -127,7 +179,7 @@ func (h *ChainHandlers) BlockByHeight(c echo.Context) error {
 	if !ok {
 		return apis.NewNotFoundError("block not found", nil)
 	}
-	return c.JSON(http.StatusOK, h.viewBlock(b))
+	return c.JSON(http.StatusOK, h.viewBlock(b, h.currentQuorum()))
 }
 
 // Mempool reports pending transactions without removing them.
@@ -156,10 +208,61 @@ func (h *ChainHandlers) Mempool(c echo.Context) error {
 	})
 }
 
-// Validators reports the Proof-of-Coherence selection bounds and the eligible
-// set. A solo local node holds a single standing, so the selection reports the
-// shortfall honestly rather than inventing validators.
+// Validators reports the registered validator set with the figures the
+// eligibility rule reads: reputation from the network registry, the active
+// stake from the stakes collection, and the online status. With a registry
+// attached it also reports the quorum a block must reach and the selection
+// Proof-of-Coherence makes; with none attached it reports this node's own
+// standing, so a solo local node still answers honestly rather than inventing
+// validators.
 func (h *ChainHandlers) Validators(c echo.Context) error {
+	if h.registry == nil {
+		return h.localValidators(c)
+	}
+
+	ctx := c.Request().Context()
+	registered, err := h.registry.List(ctx)
+	if err != nil {
+		return internalError("reading the validator set", err)
+	}
+	quorum, quorumErr := h.registry.Quorum(ctx)
+	selected, selectErr := h.registry.Select(ctx, h.cfg.MaxValidators)
+
+	resp := map[string]interface{}{
+		"min_validators":  h.cfg.MinValidators,
+		"max_validators":  h.cfg.MaxValidators,
+		"min_reputation":  h.cfg.MinReputation,
+		"min_stake":       h.registry.MinimumStake(),
+		"min_stake_aev":   formatAEV(h.registry.MinimumStake()),
+		"finality_depth":  h.cfg.FinalityDepth,
+		"quorum":          quorum,
+		"validators":      validatorViews(registered),
+		"validator_count": len(registered),
+	}
+	eligible := make([]map[string]interface{}, 0, len(registered))
+	for _, v := range registered {
+		if v.Eligible {
+			eligible = append(eligible, validatorView(v))
+		}
+	}
+	resp["eligible"] = eligible
+	resp["eligible_count"] = len(eligible)
+
+	if selectErr != nil {
+		resp["selected"] = []string{}
+		resp["note"] = selectErr.Error()
+	} else {
+		resp["selected"] = selected
+	}
+	if quorumErr != nil {
+		resp["quorum_error"] = quorumErr.Error()
+	}
+	return c.JSON(http.StatusOK, resp)
+}
+
+// localValidators is the no-registry read: one standing for this node, and the
+// selection shortfall named when that standing alone is below MinValidators.
+func (h *ChainHandlers) localValidators(c echo.Context) error {
 	standings := []chain.NodeStanding{
 		{NodeID: h.node.NodeID(), Reputation: 100.0, Online: true},
 	}
@@ -188,6 +291,31 @@ func (h *ChainHandlers) Validators(c echo.Context) error {
 		resp["selected"] = selected
 	}
 	return c.JSON(http.StatusOK, resp)
+}
+
+// validatorView prints one registered validator: identity, stake, reputation,
+// status and the reason the eligibility rule refuses it when it refuses it.
+func validatorView(v validators.Validator) map[string]interface{} {
+	return map[string]interface{}{
+		"validator_id":      v.ID,
+		"public_key":        v.PublicKey,
+		"wallet_address":    v.WalletAddress,
+		"node_id":           v.NodeID,
+		"staked_base_units": v.StakedBaseUnits,
+		"staked_aev":        formatAEV(v.StakedBaseUnits),
+		"reputation":        v.Reputation,
+		"online":            v.Online,
+		"eligible":          v.Eligible,
+		"reason":            v.Reason,
+	}
+}
+
+func validatorViews(list []validators.Validator) []map[string]interface{} {
+	out := make([]map[string]interface{}, 0, len(list))
+	for _, v := range list {
+		out = append(out, validatorView(v))
+	}
+	return out
 }
 
 // Emission reports issuance progress against the 21,000,000 AEV cap at the
@@ -234,6 +362,13 @@ func (h *ChainHandlers) Emission(c echo.Context) error {
 		resp["pool_error"] = poolErr.Error()
 	}
 	return c.JSON(http.StatusOK, resp)
+}
+
+// internalError reports a failure that is the node's own: the request was well
+// formed and the node could not complete it. The caller's input is not the
+// cause, so the status is 500 rather than 400.
+func internalError(msg string, err error) error {
+	return apis.NewApiError(http.StatusInternalServerError, msg, err)
 }
 
 func queryInt(c echo.Context, name string, def, lo, hi int) int {

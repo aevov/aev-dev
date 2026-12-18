@@ -116,6 +116,13 @@ func (s *ChainService) UseChainStore(store chain.BlockStore) error {
 	return s.node.UseChainStore(store)
 }
 
+// UseVoting attaches the validator registry and the node's voting keystores
+// before the producer starts, so the replay and production do not interleave
+// with a vote read. A nil Voting leaves the node without voting.
+func (s *ChainService) UseVoting(v *p2p.Voting) error {
+	return s.node.UseVoting(v)
+}
+
 // Start begins listening and launches the producer loop.
 func (s *ChainService) Start() error {
 	if err := s.node.Start(); err != nil {

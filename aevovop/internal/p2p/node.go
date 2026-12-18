@@ -12,6 +12,8 @@ import (
 	aevip "github.com/Jesse-wakandaisland/aev-dev/aevip"
 
 	"github.com/aevov/aevovop/internal/chain"
+	"github.com/aevov/aevovop/internal/validators"
+	"github.com/aevov/aevovop/internal/validatorstore"
 )
 
 const (
@@ -24,7 +26,23 @@ const (
 	// aevip server for newly accepted sessions. aevip exposes no
 	// new-session callback, so the poller is the discovery hook.
 	sessionPoll = 100 * time.Millisecond
+
+	// maxPendingVoteBlocks bounds how many blocks a node holds held votes for,
+	// and maxPendingVotesPerBlock bounds the votes held for one block. Together
+	// they cap the memory a peer can spend on this node: past the bound the
+	// oldest batch is dropped, and a batch older than pendingVoteTTL is dropped
+	// on the next read.
+	maxPendingVoteBlocks    = 64
+	maxPendingVotesPerBlock = 64
+	pendingVoteTTL          = 2 * time.Minute
 )
+
+// pendingVoteBatch is the set of votes one node holds for a block hash, with
+// the time the oldest held vote arrived.
+type pendingVoteBatch struct {
+	at    time.Time
+	votes []chain.BlockVote
+}
 
 // Config configures a gossip node.
 type Config struct {
@@ -63,6 +81,19 @@ type Node struct {
 	mempool *Mempool
 	reasm   *Reassembler
 
+	// voting is nil on a node that does not vote: no registry means no
+	// validator set, and every vote path below is skipped, so a node without
+	// it behaves exactly as it did before the vote runtime existed.
+	voting *Voting
+
+	// pendingVotes holds votes that arrived for a block this node does not have
+	// yet, keyed by block hash. A vote can reach a peer before the block it
+	// decides on, so the node refuses it for now and keeps it: when the block
+	// joins the chain the held vote attaches. pendingMu guards the map; the
+	// chain lock is never held across it.
+	pendingVotes map[[32]byte]pendingVoteBatch
+	pendingMu    sync.Mutex
+
 	// ledgerMu guards ledgerTxQueue: the wallet ledger pushes confirmed
 	// transactions from handler goroutines while ProduceBlock drains the
 	// queue from the producer's.
@@ -75,8 +106,20 @@ type Node struct {
 	cancel context.CancelFunc
 	wg     sync.WaitGroup
 
-	relayed  atomic.Uint64
-	rejected atomic.Uint64
+	relayed     atomic.Uint64
+	rejected    atomic.Uint64
+	votesCast   atomic.Uint64
+	votesFailed atomic.Uint64
+}
+
+// Voting is what a node needs to cast block votes: the registry that decides
+// which validators may vote and which producer addresses may build a block,
+// and the keystore directory holding the keys those votes are signed with.
+// Secrets stay in the keystore files; only the public material reaches the
+// database.
+type Voting struct {
+	Registry *validators.Registry
+	Keys     *validatorstore.Store
 }
 
 // NewNode validates the configuration and builds the local chain. It does
@@ -395,6 +438,20 @@ func (n *Node) ProduceBlock(score float64, proofs []chain.ContributionProof) (*c
 		entry.mark(newTip.Height)
 	}
 
+	// The producing node votes on its own block with every validator key it
+	// holds that the registry admits. Without a registry nothing is cast.
+	n.castVote(newTip.Hash, newTip.Height, chain.VoteApprove)
+
+	// Attaching a vote replaces the chain entry with a copy carrying it, so the
+	// block read here is the one that holds the producer's own vote: peers
+	// receive a block whose first vote is already on it, rather than a vote
+	// message that arrives before the block and is refused.
+	n.chainMu.Lock()
+	if voted, ok := n.ch.Get(newTip.Height); ok {
+		newTip = voted
+	}
+	n.chainMu.Unlock()
+
 	raw, err := json.Marshal(newTip)
 	if err != nil {
 		return nil, fmt.Errorf("encoding block: %w", err)
@@ -447,6 +504,9 @@ func (n *Node) handleMessage(msg Message, from *aevip.Session) {
 			}
 		}
 
+	case MsgVote:
+		n.handleVote(msg)
+
 	default:
 		n.rejected.Add(1)
 	}
@@ -462,6 +522,26 @@ func (n *Node) appendRemoteBlock(raw json.RawMessage, from *aevip.Session) bool 
 		return false
 	}
 
+	// A block from an address the registry does not admit is refused before it
+	// touches the chain, and the node signs a reject vote over it. The reject is
+	// the only path that produces chain.VoteReject: every other block a node
+	// receives is either appended and approved or refused by the chain layer for
+	// a hash that does not match.
+	if n.voting != nil {
+		allowed, err := n.voting.Registry.ProducerAllowed(n.voteContext(), block.ProducerAddress)
+		if err != nil {
+			n.rejected.Add(1)
+			return false
+		}
+		if !allowed {
+			n.rejected.Add(1)
+			if chain.VerifyHeader(&block) == nil {
+				n.castVote(block.Hash, -1, chain.VoteReject)
+			}
+			return false
+		}
+	}
+
 	n.chainMu.Lock()
 	err := n.ch.Append(&block)
 	if err == nil {
@@ -475,6 +555,12 @@ func (n *Node) appendRemoteBlock(raw json.RawMessage, from *aevip.Session) bool 
 		n.rejected.Add(1)
 		return false
 	}
+
+	n.castVote(block.Hash, block.Height, chain.VoteApprove)
+
+	// Votes held for this block arrive before the block does. Now that it is on
+	// the chain they attach, and the ones that newly attach are relayed.
+	n.flushPendingVotes(block.Hash)
 
 	// Ledger entries whose hashes this block carries are included: mark them
 	// with the height and drop them from the queue.
@@ -596,6 +682,226 @@ func (n *Node) UseChainStore(s chain.BlockStore) error {
 	return n.ch.UseStore(s)
 }
 
+// UseVoting attaches the validator set and the node's voting keys. It must be
+// called before Start, like UseChainStore: casting a vote reads the chain to
+// find the block height, and that read must not interleave with production.
+// A nil Voting leaves the node without voting; a Voting with either half
+// missing is refused rather than half-armed.
+func (n *Node) UseVoting(v *Voting) error {
+	if v == nil {
+		n.voting = nil
+		return nil
+	}
+	if v.Registry == nil {
+		return errors.New("voting registry is nil")
+	}
+	if v.Keys == nil {
+		return errors.New("voting keystore store is nil")
+	}
+	n.voting = v
+	return nil
+}
+
+// VotingEnabled reports whether this node casts votes.
+func (n *Node) VotingEnabled() bool { return n.voting != nil }
+
+// voteContext is the context registry reads run under. Before Start the node
+// has no context, so reads fall back to a background one.
+func (n *Node) voteContext() context.Context {
+	if n.ctx != nil {
+		return n.ctx
+	}
+	return context.Background()
+}
+
+// castVote signs one decision on a block hash for every validator key this
+// node holds, attaches it to the local block when the block is already
+// appended, and relays it to peers. height is the block's height, or a
+// negative number for a decision on a block the node refuses to append: there
+// is no local row to attach such a vote to, so it is only broadcast, and a peer
+// that does hold the block attaches and relays it.
+//
+// A vote is relayed only when it was newly attached locally, which stops a
+// vote from circulating forever between two peers. A key the registry does not
+// admit is skipped, so a node holding a key for a validator that lost its
+// eligibility stops voting for it.
+func (n *Node) castVote(hash [32]byte, height int64, decision string) {
+	if n.voting == nil {
+		return
+	}
+	ctx := n.voteContext()
+	for _, id := range n.voting.Keys.List() {
+		ks, err := n.voting.Keys.Load(id)
+		if err != nil {
+			continue
+		}
+		pair, err := ks.KeyPair()
+		if err != nil {
+			continue
+		}
+		vote, err := chain.SignBlockVote(pair, hash, id, decision)
+		if err != nil {
+			continue
+		}
+		if err := n.voting.Registry.AuthorizeVote(ctx, vote); err != nil {
+			continue
+		}
+		n.votesCast.Add(1)
+
+		if height >= 0 {
+			n.chainMu.Lock()
+			attached, err := n.ch.AddVotes(height, []chain.BlockVote{vote})
+			n.chainMu.Unlock()
+			if err != nil {
+				n.votesFailed.Add(1)
+				continue
+			}
+			if attached == 0 {
+				continue // this validator's vote is already on the block
+			}
+		}
+		n.broadcast(n.voteMessage(hash, vote), nil)
+	}
+}
+
+// handleVote verifies an inbound vote against the registry and the local block
+// it names, attaches it when that block is present, and relays it only when the
+// attach was new. A vote for a block this node does not hold is refused and held
+// for the block: the vote and the block travel on separate messages and can
+// arrive in either order.
+func (n *Node) handleVote(msg Message) {
+	if n.voting == nil || msg.Vote == nil {
+		n.rejected.Add(1)
+		return
+	}
+	hash, err := DecodeBlockHash(msg.BlockHash)
+	if err != nil {
+		n.rejected.Add(1)
+		return
+	}
+	if err := n.voting.Registry.AuthorizeVote(n.voteContext(), *msg.Vote); err != nil {
+		n.rejected.Add(1)
+		return
+	}
+
+	n.chainMu.Lock()
+	_, known := n.ch.HeightOf(hash)
+	n.chainMu.Unlock()
+	if !known {
+		n.rejected.Add(1)
+		n.holdVote(hash, *msg.Vote)
+		return
+	}
+	n.attachAndRelayVote(hash, *msg.Vote)
+}
+
+// attachAndRelayVote attaches one already-authorized vote to the local block
+// with this hash and relays it when the attach was new. It reports whether the
+// vote newly attached.
+//
+// A vote is relayed only on a new attach, which is what stops a vote circulating
+// forever between two peers: the second node to receive it finds the validator id
+// already on the block, attaches nothing, and relays nothing. A vote the chain
+// refuses — a signature that does not verify over the block's own hash — is
+// counted as failed and not relayed.
+func (n *Node) attachAndRelayVote(hash [32]byte, vote chain.BlockVote) bool {
+	n.chainMu.Lock()
+	height, known := n.ch.HeightOf(hash)
+	attached, err := 0, error(nil)
+	if known {
+		attached, err = n.ch.AddVotes(height, []chain.BlockVote{vote})
+	}
+	n.chainMu.Unlock()
+
+	if !known {
+		return false
+	}
+	if err != nil {
+		n.votesFailed.Add(1)
+		return false
+	}
+	if attached == 0 {
+		return false
+	}
+	n.votesCast.Add(1)
+	n.broadcast(n.voteMessage(hash, vote), nil)
+	return true
+}
+
+// holdVote records one authorized vote for a block hash this node does not hold.
+// Batches older than pendingVoteTTL are dropped on the way in, and past
+// maxPendingVoteBlocks the oldest batch is dropped, so the map stays bounded
+// whatever a peer sends.
+func (n *Node) holdVote(hash [32]byte, vote chain.BlockVote) {
+	now := time.Now()
+	n.pendingMu.Lock()
+	defer n.pendingMu.Unlock()
+
+	if n.pendingVotes == nil {
+		n.pendingVotes = make(map[[32]byte]pendingVoteBatch)
+	}
+	oldestHash := [32]byte{}
+	oldestAt := time.Time{}
+	for h, batch := range n.pendingVotes {
+		if now.Sub(batch.at) > pendingVoteTTL {
+			delete(n.pendingVotes, h)
+			continue
+		}
+		if oldestAt.IsZero() || batch.at.Before(oldestAt) {
+			oldestHash, oldestAt = h, batch.at
+		}
+	}
+	if len(n.pendingVotes) >= maxPendingVoteBlocks {
+		delete(n.pendingVotes, oldestHash)
+	}
+
+	batch := n.pendingVotes[hash]
+	if len(batch.votes) >= maxPendingVotesPerBlock {
+		return
+	}
+	if batch.at.IsZero() {
+		batch.at = now
+	}
+	batch.votes = append(batch.votes, vote)
+	n.pendingVotes[hash] = batch
+}
+
+// flushPendingVotes attaches the votes held for a block that has just joined the
+// chain and relays the ones that newly attached. It is called after the append,
+// so the block the votes are checked against is already on the chain.
+func (n *Node) flushPendingVotes(hash [32]byte) {
+	n.pendingMu.Lock()
+	batch := n.pendingVotes[hash]
+	delete(n.pendingVotes, hash)
+	n.pendingMu.Unlock()
+
+	for _, vote := range batch.votes {
+		n.attachAndRelayVote(hash, vote)
+	}
+}
+
+// PendingVotes returns how many votes this node holds for blocks it does not
+// have yet.
+func (n *Node) PendingVotes() int {
+	n.pendingMu.Lock()
+	defer n.pendingMu.Unlock()
+	total := 0
+	for _, batch := range n.pendingVotes {
+		total += len(batch.votes)
+	}
+	return total
+}
+
+// voteMessage renders one vote for the wire.
+func (n *Node) voteMessage(hash [32]byte, vote chain.BlockVote) Message {
+	return Message{
+		Type:      MsgVote,
+		NodeID:    n.cfg.NodeID,
+		BlockHash: EncodeBlockHash(hash),
+		Vote:      &vote,
+	}
+}
+
 // Chain returns the node's local chain. Callers must hold no assumption of
 // concurrent mutation; Chain itself is not internally locked, and the node
 // serializes its own accesses through chainMu.
@@ -625,6 +931,14 @@ func (n *Node) SessionCount() int {
 func (n *Node) Counters() (relayed, rejected uint64) {
 	return n.relayed.Load(), n.rejected.Load()
 }
+
+// VotesCast returns the number of validator votes this node signed, whether it
+// attached them to a local block or broadcast them.
+func (n *Node) VotesCast() uint64 { return n.votesCast.Load() }
+
+// VotesFailed returns the number of votes this node signed but could not attach
+// to a local block: the store refused the write, or the height is gone.
+func (n *Node) VotesFailed() uint64 { return n.votesFailed.Load() }
 
 // TipBlock returns the current tip block under the node's chain lock. A block
 // is immutable once appended, so reading the returned block's fields after the

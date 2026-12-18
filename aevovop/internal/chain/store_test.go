@@ -12,10 +12,12 @@ import (
 // every appended block and can be told to fail a write or to return a fixed
 // (possibly corrupt) set of rows from LoadAll.
 type fakeStore struct {
-	rows       []*Block
-	loaded     []*Block // when set, LoadAll returns this instead of rows
-	failAppend bool
-	appended   []*Block // every Append call, in order, for ordering reads
+	rows        []*Block
+	loaded      []*Block // when set, LoadAll returns this instead of rows
+	failAppend  bool
+	failVotes   bool
+	appended    []*Block // every Append call, in order, for ordering reads
+	updatedVote []*Block // every UpdateVotes call, in order
 }
 
 func (s *fakeStore) Append(b *Block) error {
@@ -25,6 +27,23 @@ func (s *fakeStore) Append(b *Block) error {
 	}
 	s.rows = append(s.rows, b)
 	return nil
+}
+
+// UpdateVotes replaces the stored row at the block's height. A missing height is
+// refused, matching the real store.
+func (s *fakeStore) UpdateVotes(b *Block) error {
+	s.updatedVote = append(s.updatedVote, b)
+	if s.failVotes {
+		return errors.New("vote write failed")
+	}
+	for i, row := range s.rows {
+		if row.Height == b.Height {
+			updated := *b
+			s.rows[i] = &updated
+			return nil
+		}
+	}
+	return errors.New("no stored block at that height")
 }
 
 func (s *fakeStore) LoadAll() ([]*Block, error) {

@@ -1,13 +1,17 @@
 package server
 
 import (
+	"log"
+
 	"github.com/aevov/aevovop/internal/handlers"
 	"github.com/aevov/aevovop/internal/p2p"
+	"github.com/aevov/aevovop/internal/validators"
+	"github.com/aevov/aevovop/internal/validatorstore"
 	"github.com/pocketbase/pocketbase"
 	"github.com/pocketbase/pocketbase/core"
 )
 
-func RegisterCustomRoutes(app *pocketbase.PocketBase, e *core.ServeEvent, chainNode *p2p.Node) error {
+func RegisterCustomRoutes(app *pocketbase.PocketBase, e *core.ServeEvent, chainNode *p2p.Node, validatorKeys *validatorstore.Store) error {
 	// Initialize handlers
 	patternHandlers := handlers.NewPatternHandlers(app)
 	inferenceHandlers := handlers.NewInferenceHandlers(app)
@@ -104,6 +108,18 @@ func RegisterCustomRoutes(app *pocketbase.PocketBase, e *core.ServeEvent, chainN
 	api.GET("/stakes/node/:nodeID", rewardsHandlers.GetStakes)
 	api.POST("/stakes/:id/slash", rewardsHandlers.SlashStake)
 
+	// Validator endpoints: registering a validator generates its voting key on
+	// this node and writes it to the keystore directory the caller holds. A nil
+	// store disables registration rather than picking a directory of its own, so
+	// a caller that does not vote cannot create keystore files by accident.
+	if validatorKeys != nil {
+		if validatorHandlers, err := handlers.NewValidatorHandlers(app, validatorKeys); err != nil {
+			log.Printf("aevovop: validator registration unavailable: %v", err)
+		} else {
+			api.POST("/validators/register", validatorHandlers.Register)
+		}
+	}
+
 	// Analytics endpoints
 	api.GET("/analytics/metrics", analyticsHandlers.GetMetrics)
 	api.GET("/analytics/dashboard", analyticsHandlers.GetDashboard)
@@ -135,11 +151,13 @@ func RegisterCustomRoutes(app *pocketbase.PocketBase, e *core.ServeEvent, chainN
 }
 
 // RegisterExplorerRoutes adds the block-explorer read API over a running node.
-// It is separate from RegisterCustomRoutes so the wallet CLI test, which builds
-// a node-free route table, is unaffected. main.go calls this after starting the
-// ChainService.
-func RegisterExplorerRoutes(e *core.ServeEvent, node *p2p.Node) error {
+// The registry may be nil, which leaves the validator read reporting this node's
+// own standing. It is separate from RegisterCustomRoutes so the wallet CLI test,
+// which builds a node-free route table, is unaffected. main.go calls this after
+// starting the ChainService.
+func RegisterExplorerRoutes(e *core.ServeEvent, node *p2p.Node, registry *validators.Registry) error {
 	chainHandlers := handlers.NewChainHandlers(node)
+	chainHandlers.UseRegistry(registry)
 	api := e.Router.Group("/api/aevovop")
 
 	api.GET("/chain/tip", chainHandlers.Tip)

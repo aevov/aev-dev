@@ -52,7 +52,7 @@ func newTestNode(t *testing.T) (*pocketbase.PocketBase, *httptest.Server) {
 	if err != nil {
 		t.Fatalf("init api: %v", err)
 	}
-	if err := server.RegisterCustomRoutes(app, &core.ServeEvent{App: app, Router: e}, nil); err != nil {
+	if err := server.RegisterCustomRoutes(app, &core.ServeEvent{App: app, Router: e}, nil, nil); err != nil {
 		t.Fatalf("register routes: %v", err)
 	}
 	ts := httptest.NewServer(e)
@@ -585,10 +585,13 @@ func TestWalletSendIsIncludedInBlock(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = chainService.Stop() })
 
-	if err := server.RegisterCustomRoutes(app, &core.ServeEvent{App: app, Router: e}, chainService.Node()); err != nil {
+	if err := server.RegisterCustomRoutes(app, &core.ServeEvent{App: app, Router: e}, chainService.Node(), nil); err != nil {
 		t.Fatalf("register custom routes: %v", err)
 	}
-	if err := server.RegisterExplorerRoutes(&core.ServeEvent{App: app, Router: e}, chainService.Node()); err != nil {
+	// No validator registry and no keystore store: this run grades block
+	// inclusion, and a node without a registered validator set admits every
+	// producer and casts no vote, which is the behavior it measured before.
+	if err := server.RegisterExplorerRoutes(&core.ServeEvent{App: app, Router: e}, chainService.Node(), nil); err != nil {
 		t.Fatalf("register explorer routes: %v", err)
 	}
 

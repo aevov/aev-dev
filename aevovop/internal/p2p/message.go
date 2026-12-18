@@ -1,6 +1,12 @@
 package p2p
 
-import "encoding/json"
+import (
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+
+	"github.com/aevov/aevovop/internal/chain"
+)
 
 // MessageType names a gossip message kind.
 type MessageType string
@@ -16,6 +22,8 @@ const (
 	MsgGetBlocks MessageType = "getblocks"
 	// MsgBlocks carries a run of blocks answering MsgGetBlocks.
 	MsgBlocks MessageType = "blocks"
+	// MsgVote carries one validator's decision on a named block hash.
+	MsgVote MessageType = "vote"
 )
 
 // Message is the gossip wire format. Block payloads are kept as raw JSON so
@@ -30,6 +38,30 @@ type Message struct {
 	Tx         *Tx               `json:"tx,omitempty"`
 	Block      json.RawMessage   `json:"block,omitempty"`
 	Blocks     []json.RawMessage `json:"blocks,omitempty"`
+	// BlockHash names the block a MsgVote decides on, as 64 hex characters.
+	// A vote's signature binds this hash, so the receiver reads the hash from
+	// the wire and verifies against the block it holds under that hash rather
+	// than trusting a stated height.
+	BlockHash string           `json:"block_hash,omitempty"`
+	Vote      *chain.BlockVote `json:"vote,omitempty"`
+}
+
+// EncodeBlockHash renders a block hash for the wire.
+func EncodeBlockHash(hash [32]byte) string { return hex.EncodeToString(hash[:]) }
+
+// DecodeBlockHash parses the wire form of a block hash, refusing anything
+// that is not exactly 32 bytes of hex.
+func DecodeBlockHash(s string) ([32]byte, error) {
+	var hash [32]byte
+	raw, err := hex.DecodeString(s)
+	if err != nil {
+		return hash, fmt.Errorf("block hash %q is not hex: %w", s, err)
+	}
+	if len(raw) != len(hash) {
+		return hash, fmt.Errorf("block hash %q is %d bytes, want %d", s, len(raw), len(hash))
+	}
+	copy(hash[:], raw)
+	return hash, nil
 }
 
 // Marshal renders a message for the wire.

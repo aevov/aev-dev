@@ -25,6 +25,7 @@ var gatedPrefixes = []string{
 	"/api/aevovop/wallets/dev",
 	"/api/aevovop/rewards",
 	"/api/aevovop/stakes",
+	"/api/aevovop/validators",
 }
 
 // tokenGate rejects requests to the gated prefixes whose Authorization header
