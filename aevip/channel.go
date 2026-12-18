@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -22,20 +23,24 @@ type Channel struct {
 	mu         sync.RWMutex
 	ctx        context.Context
 	cancel     context.CancelFunc
-	lastActive time.Time
+	// lastActive is a Unix-nanosecond timestamp stored atomically: Send runs
+	// under a shared read lock and is called concurrently by several goroutines,
+	// so a plain time.Time field would race on every send.
+	lastActive atomic.Int64
 }
 
 // NewChannel creates a new channel
 func NewChannel(id uint32) *Channel {
 	ctx, cancel := context.WithCancel(context.Background())
-	return &Channel{
-		id:         id,
-		sendQueue:  make(chan *Packet, 100),
-		recvQueue:  make(chan *Packet, 100),
-		ctx:        ctx,
-		cancel:     cancel,
-		lastActive: time.Now(),
+	ch := &Channel{
+		id:        id,
+		sendQueue: make(chan *Packet, 100),
+		recvQueue: make(chan *Packet, 100),
+		ctx:       ctx,
+		cancel:    cancel,
 	}
+	ch.lastActive.Store(time.Now().UnixNano())
+	return ch
 }
 
 // ID returns the channel ID
@@ -54,7 +59,7 @@ func (c *Channel) Send(data []byte) error {
 
 	pkt := NewPacket(PacketTypeData, c.id)
 	pkt.Payload = data
-	c.lastActive = time.Now()
+	c.lastActive.Store(time.Now().UnixNano())
 
 	// When wired to a session, hand the packet straight to the transport path.
 	if c.deliver != nil {
@@ -85,9 +90,7 @@ func (c *Channel) Receive(timeout time.Duration) ([]byte, error) {
 
 	select {
 	case pkt := <-c.recvQueue:
-		c.mu.Lock()
-		c.lastActive = time.Now()
-		c.mu.Unlock()
+		c.lastActive.Store(time.Now().UnixNano())
 		return pkt.Payload, nil
 	case <-timer.C:
 		return nil, errors.New("receive timeout")
@@ -120,9 +123,7 @@ func (c *Channel) IsClosed() bool {
 
 // LastActive returns the last activity time
 func (c *Channel) LastActive() time.Time {
-	c.mu.RLock()
-	defer c.mu.RUnlock()
-	return c.lastActive
+	return time.Unix(0, c.lastActive.Load())
 }
 
 // ChannelManager manages multiple channels for a session
